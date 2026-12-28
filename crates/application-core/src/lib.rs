@@ -1,6 +1,7 @@
 //! Orchestration shared by the desktop application and the command line tool:
 //! import, conversion jobs, editing sessions and export.
 
+pub mod app;
 pub mod commands;
 pub mod dimensions;
 pub mod pipeline;
@@ -8,6 +9,7 @@ pub mod session;
 pub mod source;
 pub mod view;
 
+pub use app::{App, Reply};
 pub use commands::{Command, Outcome};
 pub use session::{Session, SessionError};
 pub use view::DocumentView;
