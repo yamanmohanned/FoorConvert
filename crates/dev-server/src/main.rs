@@ -68,11 +68,11 @@ fn serve_api(mut request: Request, app: &App, op: String) -> std::io::Result<()>
     let mut payload = Vec::new();
     request.as_reader().take(MAX_UPLOAD).read_to_end(&mut payload)?;
     match app.dispatch(&op, &args, payload) {
-        Ok(Reply::Json(v)) => request.respond(
-            Response::from_string(v.to_string()).with_header(header("Content-Type", "application/json")),
-        ),
-        Ok(Reply::Bytes(b)) => request
-            .respond(Response::from_data(b).with_header(header("Content-Type", "application/octet-stream"))),
+        Ok(Reply::Json(v)) => request
+            .respond(Response::from_string(v.to_string()).with_header(header("Content-Type", "application/json"))),
+        Ok(Reply::Bytes(b)) => {
+            request.respond(Response::from_data(b).with_header(header("Content-Type", "application/octet-stream")))
+        }
         Err(message) => request.respond(Response::from_string(message).with_status_code(400)),
     }
 }

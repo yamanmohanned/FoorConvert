@@ -34,9 +34,7 @@ impl Shell {
 }
 
 /// Run core work off the interface thread.
-async fn blocking<T: Send + 'static>(
-    work: impl FnOnce() -> Result<T, String> + Send + 'static,
-) -> Result<T, String> {
+async fn blocking<T: Send + 'static>(work: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
     tauri::async_runtime::spawn_blocking(work).await.map_err(|e| e.to_string())?
 }
 
@@ -137,12 +135,7 @@ async fn save_project(app: AppHandle, shell: State<'_, Shell>, save_as: bool) ->
     let path = match shell.project().filter(|_| !save_as) {
         Some(path) => path,
         None => {
-            let name = shell
-                .core
-                .session()
-                .view()
-                .map(|v| v.name)
-                .ok_or("there is nothing to save yet")?;
+            let name = shell.core.session().view().map(|v| v.name).ok_or("there is nothing to save yet")?;
             let dialog = app
                 .dialog()
                 .file()
@@ -214,8 +207,9 @@ fn record_panics(directory: PathBuf) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let location = info.location().map(ToString::to_string).unwrap_or_default();
-        let _ = fs::create_dir_all(&directory)
-            .and_then(|()| fs::write(directory.join("last-crash.txt"), format!("{}\n{location}\n", application_core::APP_VERSION)));
+        let _ = fs::create_dir_all(&directory).and_then(|()| {
+            fs::write(directory.join("last-crash.txt"), format!("{}\n{location}\n", application_core::APP_VERSION))
+        });
         previous(info);
     }));
 }

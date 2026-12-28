@@ -5,8 +5,8 @@
 use cad_export::{Shape, entity_shapes, wall_drafts};
 use document_model::geom::{BBox, Polygon, Tolerances};
 use document_model::{
-    CalibrationStatus, Document, Editor, Entity, EntityKind, Layer, Method, Reference, ReviewState,
-    SourceInfo, Unit, WallAxis,
+    CalibrationStatus, Document, Editor, Entity, EntityKind, Layer, Method, Reference, ReviewState, SourceInfo, Unit,
+    WallAxis,
 };
 use serde::Serialize;
 use topology_engine::wall_bodies;

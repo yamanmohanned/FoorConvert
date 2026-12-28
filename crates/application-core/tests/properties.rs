@@ -32,8 +32,13 @@ struct Step {
 }
 
 fn step() -> impl Strategy<Value = Step> {
-    (0u8..16, 0usize..64, 0usize..64, -50.0..900.0f64, -50.0..700.0f64)
-        .prop_map(|(op, first, second, x, y)| Step { op, first, second, x, y })
+    (0u8..16, 0usize..64, 0usize..64, -50.0..900.0f64, -50.0..700.0f64).prop_map(|(op, first, second, x, y)| Step {
+        op,
+        first,
+        second,
+        x,
+        y,
+    })
 }
 
 fn command(doc: &Document, s: &Step) -> Option<Command> {
