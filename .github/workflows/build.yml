@@ -1,0 +1,172 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  PNPM_VERSION: 10.28.0
+  PLAYWRIGHT_VERSION: 1.63.0
+
+jobs:
+  linux:
+    name: Checks and tests (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+            libayatana-appindicator3-dev webkit2gtk-driver xvfb fonts-dejavu-core
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal --component clippy,rustfmt
+          rustup default stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Interface
+        working-directory: apps/desktop
+        run: |
+          npm install -g pnpm@$PNPM_VERSION
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+
+      - name: Format and lint
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets --locked -- -D warnings \
+            -A clippy::needless_range_loop -A clippy::too_many_arguments -A clippy::neg_cmp_op_on_partial_ord
+
+      - name: Rust tests
+        run: cargo test --workspace --locked
+
+      - name: Release binaries
+        run: cargo build --release --locked -p floorconvert-cli -p dev-server
+
+      - name: DXF read back by an independent parser
+        run: |
+          pip install ezdxf==1.4.5 reportlab numpy pillow
+          python tests/interop/verify_dxf.py --cli target/release/floorconvert-cli
+
+      - name: End-to-end test in a browser
+        run: |
+          npm install -g playwright@$PLAYWRIGHT_VERSION
+          npx playwright@$PLAYWRIGHT_VERSION install --with-deps chromium
+          NODE_PATH="$(npm root -g)" node tests/e2e/workspace.mjs "$RUNNER_TEMP/e2e"
+
+      - name: Dependency advisories
+        run: |
+          cargo install cargo-audit --locked
+          cargo audit
+          cd apps/desktop && pnpm audit --prod
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: ${{ runner.temp }}/e2e
+          if-no-files-found: ignore
+
+  windows:
+    name: Windows installer
+    runs-on: windows-2025
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Toolchains
+        run: |
+          rustup toolchain install stable --profile minimal
+          rustup default stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Interface
+        working-directory: apps/desktop
+        run: |
+          npm install -g pnpm@$env:PNPM_VERSION
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm build
+
+      - name: Rust tests
+        run: cargo test --workspace --locked
+
+      - name: Build installer
+        working-directory: apps/desktop
+        run: pnpm tauri build
+
+      - name: Install silently
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          Start-Process -FilePath $installer.FullName -ArgumentList "/S" -Wait
+          $exe = Get-ChildItem "$env:LOCALAPPDATA", "$env:ProgramFiles" -Recurse -Depth 2 -Filter FloorConvert.exe -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $exe) { Write-Output "::error::installed FloorConvert.exe was not found"; exit 1 }
+          "INSTALLED=$($exe.FullName)" >> $env:GITHUB_ENV
+          Write-Output "::notice::installed to $($exe.DirectoryName); installer $([math]::Round($installer.Length / 1MB, 1)) MB"
+
+      - name: Smoke test the installed application
+        shell: pwsh
+        run: |
+          cargo install tauri-driver --locked
+          $driver = Start-Process tauri-driver -ArgumentList "--native-driver", "`"$env:EdgeWebDriver\msedgedriver.exe`"" -PassThru -NoNewWindow
+          Start-Sleep -Seconds 3
+          $output = node tests/e2e/desktop-smoke.mjs "$env:INSTALLED" "$env:RUNNER_TEMP/desktop" 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
+          Write-Output $output
+          $summary = ($output.Trim() -split "`n" | Select-Object -First 12) -join "%0A"
+          if ($code -ne 0) { Write-Output "::error::$summary"; exit 1 }
+          Write-Output "::notice::$summary"
+
+      - name: Uninstall silently
+        shell: pwsh
+        run: |
+          $folder = Split-Path $env:INSTALLED
+          Start-Process -FilePath (Join-Path $folder "uninstall.exe") -ArgumentList "/S" -Wait
+          Start-Sleep -Seconds 10
+          if (Test-Path $env:INSTALLED) { Write-Output "::error::uninstall left the program behind"; exit 1 }
+
+      - name: Checksums
+        shell: pwsh
+        working-directory: target/release/bundle/nsis
+        run: |
+          Get-ChildItem *-setup.exe | ForEach-Object {
+            "$((Get-FileHash $_.Name -Algorithm SHA256).Hash.ToLower())  $($_.Name)"
+          } | Tee-Object -FilePath SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: FloorConvert-windows-x64-unsigned
+          path: |
+            target/release/bundle/nsis/*-setup.exe
+            target/release/bundle/nsis/SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-screenshots
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: ignore
