@@ -9,7 +9,7 @@ fn project() -> Project {
     let mut document = Document { name: "House".into(), ..Default::default() };
     let provenance = Provenance { method: Method::RasterCv, source_region: None };
     let wall = EntityKind::Wall {
-        axis: WallAxis::Line(Segment::new(Point::new(0.1 + 0.2, 1.0 / 3.0), Point::new(1234.567_890_123, 2e-7))),
+        axis: WallAxis::Line(Segment::new(Point::new(0.1 + 0.2, 1.0 / 3.0), Point::new(1_234.567_890_123, 2e-7))),
         thickness: 19.999_999_999_9,
     };
     document.push(wall, provenance.clone(), Some(0.87));
