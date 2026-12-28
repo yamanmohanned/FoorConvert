@@ -1,0 +1,21 @@
+[package]
+name = "application-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+geometry-engine.workspace = true
+document-model.workspace = true
+image-processing.workspace = true
+pdf-import.workspace = true
+vectorization.workspace = true
+recognition-engine.workspace = true
+topology-engine.workspace = true
+cad-export.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

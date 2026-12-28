@@ -1,0 +1,19 @@
+[package]
+name = "floorconvert-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "floorconvert-cli"
+path = "src/main.rs"
+
+[dependencies]
+application-core.workspace = true
+document-model.workspace = true
+cad-export.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+serde_json.workspace = true

@@ -1,0 +1,437 @@
+use document_model::{PreprocessParams, Threshold};
+use geometry_engine::{BBox, Homography, Point};
+use image::GrayImage;
+
+use crate::{Mask, warp};
+
+/// Result of applying a preprocessing recipe.
+pub struct Preprocessed {
+    /// Cleaned grayscale working image.
+    pub gray: GrayImage,
+    /// Binary ink mask of the working image.
+    pub ink: Mask,
+    /// Source pixels → working pixels.
+    pub source_to_working: Homography,
+    /// Rotation applied by automatic deskew, degrees clockwise.
+    pub deskew_deg: f64,
+    pub notes: Vec<String>,
+}
+
+const MAX_DESKEW_DEG: f64 = 15.0;
+
+/// Apply the recipe. The source image is never modified.
+pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed {
+    let mut notes = Vec::new();
+    let (mut gray, mut transform) = quarter_turn(source, params.quarter_turns);
+
+    if let Some(quad) = params.perspective {
+        let mapped = quad.map(|p| transform.apply(p));
+        if let Some((img, h)) = correct_perspective(&gray, mapped) {
+            gray = img;
+            transform = transform.then(&h);
+        } else {
+            notes.push("Perspective corners are degenerate; correction skipped.".into());
+        }
+    }
+
+    let mut rotation = params.rotation_deg;
+    let mut deskew = 0.0;
+    if params.auto_deskew && params.perspective.is_none() {
+        let probe = if rotation != 0.0 { rotate(&gray, rotation).0 } else { gray.clone() };
+        let skew = estimate_skew(&probe);
+        if skew.abs() >= 0.08 {
+            deskew = -skew;
+            rotation += deskew;
+            notes.push(format!("Deskewed by {deskew:.2}°."));
+        }
+    }
+    if rotation.abs() > 1e-9 {
+        let (img, h) = rotate(&gray, rotation);
+        gray = img;
+        transform = transform.then(&h);
+    }
+
+    if let Some(c) = params.crop {
+        let x = c.x.min(gray.width().saturating_sub(1));
+        let y = c.y.min(gray.height().saturating_sub(1));
+        let w = c.width.clamp(1, gray.width() - x);
+        let h = c.height.clamp(1, gray.height() - y);
+        gray = image::imageops::crop_imm(&gray, x, y, w, h).to_image();
+        transform = transform.then(&Homography::translation(-f64::from(x), -f64::from(y)));
+    }
+
+    if params.normalize_background {
+        gray = normalize_background(&gray);
+    }
+    if params.enhance_contrast {
+        stretch_contrast(&mut gray);
+    }
+    if params.denoise {
+        gray = median3(&gray);
+    }
+    if let Some(level) = params.remove_light_background {
+        for p in gray.pixels_mut() {
+            if p.0[0] >= level {
+                p.0[0] = 255;
+            }
+        }
+    }
+
+    let mut ink = binarize(&gray, params.threshold);
+    if params.close_gaps_px > 0 {
+        ink = ink.close(params.close_gaps_px as f32 / 2.0 + 0.5);
+    }
+    if params.min_component_px > 1 {
+        for c in ink.components() {
+            if (c.pixels.len() as u32) < params.min_component_px {
+                for (x, y) in c.pixels {
+                    ink.set(x as usize, y as usize, false);
+                }
+            }
+        }
+    }
+
+    Preprocessed { gray, ink, source_to_working: transform, deskew_deg: deskew, notes }
+}
+
+fn quarter_turn(src: &GrayImage, turns: u8) -> (GrayImage, Homography) {
+    let (w, h) = (f64::from(src.width()), f64::from(src.height()));
+    match turns % 4 {
+        1 => (image::imageops::rotate90(src), Homography([[0.0, -1.0, h], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])),
+        2 => (image::imageops::rotate180(src), Homography([[-1.0, 0.0, w], [0.0, -1.0, h], [0.0, 0.0, 1.0]])),
+        3 => (image::imageops::rotate270(src), Homography([[0.0, 1.0, 0.0], [-1.0, 0.0, w], [0.0, 0.0, 1.0]])),
+        _ => (src.clone(), Homography::IDENTITY),
+    }
+}
+
+/// Rotate clockwise about the image centre, expanding the canvas.
+fn rotate(src: &GrayImage, degrees: f64) -> (GrayImage, Homography) {
+    let (w, h) = (f64::from(src.width()), f64::from(src.height()));
+    let r = Homography::translation(-w / 2.0, -h / 2.0).then(&Homography::rotation(degrees.to_radians()));
+    let corners = [Point::new(0.0, 0.0), Point::new(w, 0.0), Point::new(w, h), Point::new(0.0, h)];
+    let b = BBox::from_points(corners.map(|p| r.apply(p)));
+    let (nw, nh) = ((b.width() - 1e-6).ceil() as u32, (b.height() - 1e-6).ceil() as u32);
+    let forward = r.then(&Homography::translation(f64::from(nw) / 2.0, f64::from(nh) / 2.0));
+    let inverse = forward.inverse().expect("rotation is invertible");
+    (warp(src, &inverse, nw, nh), forward)
+}
+
+fn correct_perspective(src: &GrayImage, quad: [Point; 4]) -> Option<(GrayImage, Homography)> {
+    let [tl, tr, br, bl] = quad;
+    let width = tl.distance(tr).max(bl.distance(br)).round();
+    let height = tl.distance(bl).max(tr.distance(br)).round();
+    if !(width >= 16.0 && height >= 16.0 && width <= 16_384.0 && height <= 16_384.0) {
+        return None;
+    }
+    let dst = [Point::new(0.0, 0.0), Point::new(width, 0.0), Point::new(width, height), Point::new(0.0, height)];
+    let forward = Homography::from_quad(quad, dst)?;
+    let inverse = forward.inverse()?;
+    Some((warp(src, &inverse, width as u32, height as u32), forward))
+}
+
+/// Skew of the dominant horizontal/vertical structure, degrees clockwise.
+/// Returns 0 when there is no clear structure.
+pub fn estimate_skew(gray: &GrayImage) -> f64 {
+    let level = otsu_level(gray);
+    let longest = gray.width().max(gray.height()) as usize;
+    let step = longest.div_ceil(1600).max(1);
+    // Dark pixels on a boundary carry the orientation information.
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let raw = gray.as_raw();
+    let dark = |x: usize, y: usize| raw[y * w + x] <= level;
+    let mut points = Vec::new();
+    for y in (1..h.saturating_sub(1)).step_by(step) {
+        for x in (1..w.saturating_sub(1)).step_by(step) {
+            if dark(x, y) && !(dark(x - 1, y) && dark(x + 1, y) && dark(x, y - 1) && dark(x, y + 1)) {
+                points.push((x as f64 / step as f64, y as f64 / step as f64));
+            }
+        }
+    }
+    if points.len() < 100 {
+        return 0.0;
+    }
+    if points.len() > 60_000 {
+        let k = points.len() / 60_000 + 1;
+        points = points.into_iter().step_by(k).collect();
+    }
+    let bins = (longest / step) * 2 + 4;
+    let score = |deg: f64| -> f64 {
+        let (s, c) = deg.to_radians().sin_cos();
+        let mut rows = vec![0u32; bins];
+        let mut cols = vec![0u32; bins];
+        let offset = bins as f64 / 2.0;
+        for &(x, y) in &points {
+            // Coordinates after removing a clockwise skew of `deg`.
+            let u = x * c + y * s;
+            let v = -x * s + y * c;
+            cols[((u + offset * 0.5) as usize).min(bins - 1)] += 1;
+            rows[((v + offset) as usize).min(bins - 1)] += 1;
+        }
+        rows.iter().chain(cols.iter()).map(|&n| f64::from(n) * f64::from(n)).sum()
+    };
+    let mut best = (0.0, score(0.0));
+    let zero = best.1;
+    let mut a = -MAX_DESKEW_DEG;
+    while a <= MAX_DESKEW_DEG {
+        let s = score(a);
+        if s > best.1 {
+            best = (a, s);
+        }
+        a += 0.5;
+    }
+    let coarse = best.0;
+    for i in -10..=10 {
+        let a = coarse + f64::from(i) * 0.05;
+        let s = score(a);
+        if s > best.1 {
+            best = (a, s);
+        }
+    }
+    // Require a real peak; scattered or curved drawings are left alone.
+    if best.1 < zero * 1.03 && best.0.abs() > 1.0 { 0.0 } else { best.0 }
+}
+
+/// Divide by a coarse estimate of the paper brightness to remove shadows.
+fn normalize_background(gray: &GrayImage) -> GrayImage {
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let cell = (w.max(h) / 48).clamp(16, 128);
+    let (gw, gh) = (w.div_ceil(cell), h.div_ceil(cell));
+    let raw = gray.as_raw();
+    // 90th percentile per cell is a robust paper estimate under dense linework.
+    let mut grid = vec![255.0f32; gw * gh];
+    for gy in 0..gh {
+        for gx in 0..gw {
+            let mut hist = [0u32; 256];
+            let mut n = 0u32;
+            for y in gy * cell..((gy + 1) * cell).min(h) {
+                for x in gx * cell..((gx + 1) * cell).min(w) {
+                    hist[raw[y * w + x] as usize] += 1;
+                    n += 1;
+                }
+            }
+            let mut acc = 0;
+            for (v, &c) in hist.iter().enumerate() {
+                acc += c;
+                if acc * 10 >= n * 9 {
+                    grid[gy * gw + gx] = v as f32;
+                    break;
+                }
+            }
+        }
+    }
+    // Cells inside large solid fills have no paper: take the brightest neighbour.
+    let mut sorted = grid.clone();
+    sorted.sort_by(f32::total_cmp);
+    let paper = sorted[sorted.len() / 2];
+    let source = grid.clone();
+    for gy in 0..gh {
+        for gx in 0..gw {
+            if source[gy * gw + gx] < paper * 0.6 {
+                let mut best = paper * 0.6;
+                for ny in gy.saturating_sub(2)..(gy + 3).min(gh) {
+                    for nx in gx.saturating_sub(2)..(gx + 3).min(gw) {
+                        best = best.max(source[ny * gw + nx]);
+                    }
+                }
+                grid[gy * gw + gx] = best;
+            }
+        }
+    }
+    let at = |gx: isize, gy: isize| {
+        grid[gy.clamp(0, gh as isize - 1) as usize * gw + gx.clamp(0, gw as isize - 1) as usize]
+    };
+    let mut out = vec![0u8; w * h];
+    for y in 0..h {
+        let fy = (y as f32 + 0.5) / cell as f32 - 0.5;
+        let (y0, ty) = (fy.floor() as isize, fy - fy.floor());
+        for x in 0..w {
+            let fx = (x as f32 + 0.5) / cell as f32 - 0.5;
+            let (x0, tx) = (fx.floor() as isize, fx - fx.floor());
+            let bg = (at(x0, y0) * (1.0 - tx) + at(x0 + 1, y0) * tx) * (1.0 - ty)
+                + (at(x0, y0 + 1) * (1.0 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+            out[y * w + x] = (f32::from(raw[y * w + x]) * 255.0 / bg.max(1.0)).min(255.0) as u8;
+        }
+    }
+    GrayImage::from_raw(w as u32, h as u32, out).expect("buffer sized to image")
+}
+
+fn stretch_contrast(gray: &mut GrayImage) {
+    let mut hist = [0u64; 256];
+    for p in gray.pixels() {
+        hist[p.0[0] as usize] += 1;
+    }
+    let total: u64 = hist.iter().sum();
+    let percentile = |q: u64| {
+        let mut acc = 0;
+        for (v, &c) in hist.iter().enumerate() {
+            acc += c;
+            if acc * 1000 >= total * q {
+                return v as i32;
+            }
+        }
+        255
+    };
+    let (lo, hi) = (percentile(10), percentile(990));
+    if hi - lo < 8 {
+        return;
+    }
+    for p in gray.pixels_mut() {
+        p.0[0] = ((i32::from(p.0[0]) - lo) * 255 / (hi - lo)).clamp(0, 255) as u8;
+    }
+}
+
+fn median3(gray: &GrayImage) -> GrayImage {
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let raw = gray.as_raw();
+    let mut out = raw.clone();
+    for y in 1..h.saturating_sub(1) {
+        for x in 1..w.saturating_sub(1) {
+            let mut v = [0u8; 9];
+            for j in 0..3 {
+                v[j * 3..j * 3 + 3].copy_from_slice(&raw[(y + j - 1) * w + x - 1..(y + j - 1) * w + x + 2]);
+            }
+            v.sort_unstable();
+            out[y * w + x] = v[4];
+        }
+    }
+    GrayImage::from_raw(w as u32, h as u32, out).expect("buffer sized to image")
+}
+
+fn otsu_level(gray: &GrayImage) -> u8 {
+    let mut hist = [0u64; 256];
+    for p in gray.pixels() {
+        hist[p.0[0] as usize] += 1;
+    }
+    let total: u64 = hist.iter().sum();
+    let sum: f64 = hist.iter().enumerate().map(|(v, &c)| v as f64 * c as f64).sum();
+    let (mut wb, mut sb, mut best, mut level) = (0u64, 0.0, -1.0, 127u8);
+    for v in 0..256 {
+        wb += hist[v];
+        if wb == 0 {
+            continue;
+        }
+        if wb == total {
+            break;
+        }
+        sb += v as f64 * hist[v] as f64;
+        let mb = sb / wb as f64;
+        let mf = (sum - sb) / (total - wb) as f64;
+        let between = wb as f64 * (total - wb) as f64 * (mb - mf) * (mb - mf);
+        if between > best {
+            best = between;
+            level = v as u8;
+        }
+    }
+    level
+}
+
+fn binarize(gray: &GrayImage, method: Threshold) -> Mask {
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let global = |level: u8| Mask { width: w, height: h, data: gray.as_raw().iter().map(|&v| v <= level).collect() };
+    match method {
+        Threshold::Fixed { level } => global(level),
+        // Background normalisation already flattened the paper, so Otsu is
+        // enough; faint strokes are kept by lifting a very low split point.
+        Threshold::Auto => global(otsu_level(gray).clamp(96, 210)),
+        Threshold::Otsu => global(otsu_level(gray)),
+        Threshold::Sauvola { window, k } => sauvola(gray, window.clamp(3, 501) as usize, k),
+    }
+}
+
+fn sauvola(gray: &GrayImage, window: usize, k: f64) -> Mask {
+    let (w, h) = (gray.width() as usize, gray.height() as usize);
+    let raw = gray.as_raw();
+    let stride = w + 1;
+    let mut sum = vec![0u64; stride * (h + 1)];
+    let mut sq = vec![0u64; stride * (h + 1)];
+    for y in 0..h {
+        let (mut rs, mut rq) = (0u64, 0u64);
+        for x in 0..w {
+            let v = u64::from(raw[y * w + x]);
+            rs += v;
+            rq += v * v;
+            sum[(y + 1) * stride + x + 1] = sum[y * stride + x + 1] + rs;
+            sq[(y + 1) * stride + x + 1] = sq[y * stride + x + 1] + rq;
+        }
+    }
+    let half = window / 2;
+    let mut mask = Mask::new(w, h);
+    for y in 0..h {
+        let (y0, y1) = (y.saturating_sub(half), (y + half + 1).min(h));
+        for x in 0..w {
+            let (x0, x1) = (x.saturating_sub(half), (x + half + 1).min(w));
+            let area = ((x1 - x0) * (y1 - y0)) as f64;
+            let rect = |t: &[u64]| {
+                (t[y1 * stride + x1] + t[y0 * stride + x0] - t[y0 * stride + x1] - t[y1 * stride + x0]) as f64
+            };
+            let mean = rect(&sum) / area;
+            let std = (rect(&sq) / area - mean * mean).max(0.0).sqrt();
+            let t = mean * (1.0 + k * (std / 128.0 - 1.0));
+            mask.data[y * w + x] = f64::from(raw[y * w + x]) <= t;
+        }
+    }
+    mask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::Luma;
+
+    fn drawing() -> GrayImage {
+        let mut img = GrayImage::from_pixel(600, 400, Luma([250]));
+        for y in 0..400 {
+            for x in 0..600 {
+                let frame = (80..520).contains(&x)
+                    && (60..340).contains(&y)
+                    && !((92..508).contains(&x) && (72..328).contains(&y));
+                if frame || (200..206).contains(&x) && (72..328).contains(&y) {
+                    img.put_pixel(x, y, Luma([20]));
+                }
+            }
+        }
+        img
+    }
+
+    #[test]
+    fn deskew_recovers_known_rotation() {
+        for angle in [-7.3, -1.2, 0.6, 4.0, 11.5] {
+            let (rotated, _) = rotate(&drawing(), angle);
+            let found = estimate_skew(&rotated);
+            assert!((found - angle).abs() <= 0.15, "angle {angle} found {found}");
+        }
+    }
+
+    #[test]
+    fn transforms_track_source_points() {
+        let params = PreprocessParams {
+            quarter_turns: 1,
+            rotation_deg: 5.0,
+            auto_deskew: false,
+            normalize_background: false,
+            crop: Some(document_model::CropRect { x: 10, y: 20, width: 300, height: 500 }),
+            ..Default::default()
+        };
+        let mut src = GrayImage::from_pixel(600, 400, Luma([255]));
+        for y in 195..205 {
+            for x in 295..305 {
+                src.put_pixel(x, y, Luma([0]));
+            }
+        }
+        let out = preprocess(&src, &params);
+        let p = out.source_to_working.apply(Point::new(300.0, 200.0));
+        assert!(out.ink.get(p.x as isize, p.y as isize), "mapped point {p:?} should be ink");
+    }
+
+    #[test]
+    fn shadowed_page_still_binarizes() {
+        let mut img = drawing();
+        for (x, _, p) in img.enumerate_pixels_mut() {
+            let shade = 1.0 - 0.55 * f64::from(x) / 600.0;
+            p.0[0] = (f64::from(p.0[0]) * shade) as u8;
+        }
+        let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..Default::default() });
+        assert!(out.ink.get(85, 200) && out.ink.get(515, 200));
+        assert!(!out.ink.get(560, 200) && !out.ink.get(300, 200));
+    }
+}

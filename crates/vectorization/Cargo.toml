@@ -1,0 +1,12 @@
+[package]
+name = "vectorization"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+geometry-engine.workspace = true
+image-processing.workspace = true
+pdf-import.workspace = true

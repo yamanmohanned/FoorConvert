@@ -1,0 +1,16 @@
+target/
+node_modules/
+dist/
+*.fcproj
+*.fcproj.bak
+__pycache__/
+*.pyc
+.venv/
+ml/runs/
+ml/data/
+ml/datasets/downloads/
+*.pt
+*.key
+*.pem
+.env
+.env.*

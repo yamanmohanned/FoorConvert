@@ -1,0 +1,17 @@
+[package]
+name = "pdf-import"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+geometry-engine.workspace = true
+image.workspace = true
+hayro.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pdf-writer.workspace = true
