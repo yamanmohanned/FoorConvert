@@ -3,6 +3,8 @@ node_modules/
 dist/
 *.fcproj
 *.fcproj.bak
+# Compatibility fixtures are part of the test suite.
+!crates/project-format/tests/fixtures/*.fcproj
 __pycache__/
 *.pyc
 .venv/

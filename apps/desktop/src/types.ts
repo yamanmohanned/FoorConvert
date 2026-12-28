@@ -202,6 +202,7 @@ export interface PreprocessParams {
   min_component_px: number;
   close_gaps_px: number;
   remove_light_background: number | null;
+  fill_hatching: boolean;
 }
 
 export interface ConvertOptions {

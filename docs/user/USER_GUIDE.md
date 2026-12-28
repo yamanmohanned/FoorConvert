@@ -14,6 +14,9 @@ limit the region, even out shading, raise contrast, reduce noise and ignore ligh
 *Change preprocessing and convert again* starts over from the original; it replaces the
 reconstructed geometry, including your corrections.
 
+Walls drawn solid, as two lines, or hatched at 45° are read. If something hatched that is
+not a wall turns into one, switch off *Read hatched walls as solid* and convert again.
+
 ## Scale
 
 Scale comes only from a distance you confirm (mm, cm, m, in or ft). Add more references

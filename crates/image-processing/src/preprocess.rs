@@ -78,6 +78,13 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
     }
 
     let mut ink = binarize(&gray, params.threshold);
+    if params.fill_hatching {
+        let (filled, regions) = fill_hatching(&ink);
+        if regions > 0 {
+            notes.push(format!("Read {regions} hatched regions as solid."));
+            ink = filled;
+        }
+    }
     if params.close_gaps_px > 0 {
         ink = ink.close(params.close_gaps_px as f32 / 2.0 + 0.5);
     }
@@ -92,6 +99,68 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
     }
 
     Preprocessed { gray, ink, source_to_working: transform, deskew_deg: deskew, notes }
+}
+
+/// Fill regions drawn with 45° hatching, so that hatched walls read as solid
+/// ones. Returns the mask and the number of regions filled.
+fn fill_hatching(ink: &Mask) -> (Mask, usize) {
+    /// Shortest run along a diagonal that counts as part of a hatch stroke.
+    /// Lines running other ways cross a diagonal in far fewer pixels.
+    const RUN: usize = 5;
+    /// Smallest region, in pixels, taken to be hatched.
+    const AREA: usize = 600;
+    let (w, h) = (ink.width, ink.height);
+    let mut fill = Mask::new(w, h);
+    let mut regions = 0;
+    for down in [false, true] {
+        let mut strokes = Mask::new(w, h);
+        // Walk every diagonal once and keep its long runs.
+        for k in 0..(w + h).saturating_sub(1) {
+            let mut run = Vec::new();
+            let first = k.saturating_sub(h - 1);
+            for x in first..=k.min(w - 1) {
+                let step = k - x;
+                let y = if down { h - 1 - step } else { step };
+                if ink.data[y * w + x] {
+                    run.push(y * w + x);
+                    continue;
+                }
+                if run.len() >= RUN {
+                    run.iter().for_each(|&i| strokes.data[i] = true);
+                }
+                run.clear();
+            }
+            if run.len() >= RUN {
+                run.iter().for_each(|&i| strokes.data[i] = true);
+            }
+        }
+        // Bridge the paper between neighbouring strokes; lone strokes (ticks,
+        // parts of arcs) stay thin and are dropped by the opening.
+        for region in strokes.close(3.5).open(2.0).components() {
+            if region.pixels.len() < AREA {
+                continue;
+            }
+            let inked = region.pixels.iter().filter(|&&(x, y)| ink.data[y as usize * w + x as usize]).count();
+            // Solid fills are nearly all ink; hatching is mostly paper.
+            let share = inked as f64 / region.pixels.len() as f64;
+            if (0.15..0.75).contains(&share) {
+                regions += 1;
+                for (x, y) in region.pixels {
+                    fill.set(x as usize, y as usize, true);
+                }
+            }
+        }
+    }
+    if regions == 0 {
+        return (ink.clone(), 0);
+    }
+    // Strokes stop short of the faces they meet, which leaves small notches
+    // between the filled region and its outline; close those too.
+    let notches = ink.or(&fill).close(2.0);
+    let around = fill.dilate(3.0);
+    let mut out = ink.or(&fill);
+    out.data.iter_mut().zip(notches.data.iter().zip(&around.data)).for_each(|(o, (&n, &a))| *o |= n && a);
+    (out, regions)
 }
 
 fn quarter_turn(src: &GrayImage, turns: u8) -> (GrayImage, Homography) {
@@ -476,5 +545,26 @@ mod tests {
         let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..PreprocessParams::default() });
         assert!(out.ink.get(150, 120));
         assert!(!out.ink.get(150, 90));
+    }
+
+    #[test]
+    fn hatched_walls_are_filled_and_other_lines_are_left() {
+        let mut img = GrayImage::from_pixel(400, 300, Luma([255]));
+        let mut ink = |x: u32, y: u32| img.put_pixel(x, y, Luma([0]));
+        // A hatched band 20 px thick between two outline faces.
+        for x in 40..360 {
+            for y in 50..70 {
+                if y == 50 || y == 69 || (x + y) % 7 == 0 {
+                    ink(x, y);
+                }
+            }
+        }
+        // Three close parallel lines, as a window is drawn.
+        for x in 40..360 {
+            [200, 206, 212].iter().for_each(|&y| ink(x, y));
+        }
+        let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..PreprocessParams::default() });
+        assert!(out.ink.get(200, 60) && out.ink.get(203, 60));
+        assert!(!out.ink.get(200, 203) && !out.ink.get(200, 209));
     }
 }

@@ -5,7 +5,8 @@
 Geometry is reconstructed by rules only. One machine-learned model is used, for reading
 text in raster drawings (below).
 
-1. **Evidence.** Raster: thresholding, connected components, solid-face extraction,
+1. **Evidence.** Raster: thresholding, filling of 45° hatched regions so hatched walls
+   read as solid, connected components, solid-face extraction,
    skeleton tracing, line and arc fitting. Vector PDF: native paths and text.
 2. **Stairs** from runs of equally spaced parallel treads.
 3. **Walls** from filled faces, from parallel line pairs (outline style), from concentric

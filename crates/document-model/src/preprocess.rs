@@ -52,6 +52,8 @@ pub struct PreprocessParams {
     pub close_gaps_px: u32,
     /// Ignore light ink (grid lines, watermarks) above this gray level.
     pub remove_light_background: Option<u8>,
+    /// Read 45° hatched regions as solid.
+    pub fill_hatching: bool,
 }
 
 impl Default for PreprocessParams {
@@ -69,6 +71,7 @@ impl Default for PreprocessParams {
             min_component_px: 6,
             close_gaps_px: 0,
             remove_light_background: None,
+            fill_hatching: true,
         }
     }
 }

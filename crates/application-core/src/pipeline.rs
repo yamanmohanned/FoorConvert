@@ -218,6 +218,7 @@ pub fn convert(
         params.normalize_background = false;
         params.denoise = false;
         params.min_component_px = 1;
+        params.fill_hatching = false;
     }
     let pre = preprocess(&source_gray, &params);
     lap("preprocess", &mut timings);

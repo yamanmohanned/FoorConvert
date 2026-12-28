@@ -47,6 +47,7 @@ export const DEFAULT_CONVERT: ConvertOptions = {
     min_component_px: 6,
     close_gaps_px: 0,
     remove_light_background: null,
+    fill_hatching: true,
   },
   detect_rooms: true,
   orthogonalize: true,
@@ -82,6 +83,8 @@ interface Preferences {
   windowWidth: number | null;
   layersOpen: boolean;
   inspectorOpen: boolean;
+  layersWidth: number;
+  inspectorWidth: number;
 }
 
 const DEFAULT_PREFERENCES: Preferences = {
@@ -94,6 +97,8 @@ const DEFAULT_PREFERENCES: Preferences = {
   windowWidth: null,
   layersOpen: true,
   inspectorOpen: true,
+  layersWidth: 200,
+  inspectorWidth: 280,
 };
 
 export interface Store {

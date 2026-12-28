@@ -115,3 +115,33 @@ fn autosaves_are_listed_and_discarded() {
     store.discard("session-1").expect("discard twice");
     assert!(store.list().is_empty());
 }
+
+/// The fixture was written by the first release of the format (schema 1) and is
+/// never regenerated: whatever the schema becomes, this file must keep opening.
+#[test]
+fn a_project_saved_with_schema_1_still_opens() {
+    let bytes = include_bytes!("fixtures/schema-1.fcproj");
+    let opened = decode(bytes).expect("schema 1 project");
+    assert_eq!(opened.document.name, "House");
+    assert_eq!(opened.source.as_ref().map(|s| (s.file_name.as_str(), s.bytes.len())), Some(("plan.png", 5000)));
+    let walls: Vec<f64> = opened
+        .document
+        .entities
+        .values()
+        .filter_map(|e| match &e.kind {
+            EntityKind::Wall { thickness, .. } => Some(*thickness),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(walls, [19.999_999_999_9]);
+    assert_eq!(opened.document.entities.len(), 2);
+}
+
+#[test]
+#[ignore = "writes the fixture; run once when the file does not exist yet"]
+fn write_schema_1_fixture() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema-1.fcproj");
+    assert!(!path.exists(), "an existing fixture is never replaced");
+    fs::create_dir_all(path.parent().expect("parent")).expect("directory");
+    fs::write(path, encode(&project()).expect("encode")).expect("write");
+}

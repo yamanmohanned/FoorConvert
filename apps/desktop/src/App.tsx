@@ -1,6 +1,6 @@
 import { X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { useEffect, useLayoutEffect, useState } from "react";
+import { type CSSProperties, useEffect, useLayoutEffect, useState } from "react";
 
 import { backend } from "./backend";
 import { Dialogs } from "./components/Dialogs";
@@ -8,6 +8,7 @@ import { Inspector, rotateSelection } from "./components/Inspector";
 import { IssuesPanel } from "./components/IssuesPanel";
 import { LayersPanel } from "./components/LayersPanel";
 import { PreparePanel } from "./components/PreparePanel";
+import { Splitter } from "./components/Splitter";
 import { StatusBar } from "./components/StatusBar";
 import { ToolOptions, ToolRail } from "./components/ToolRail";
 import { TopBar } from "./components/TopBar";
@@ -125,18 +126,26 @@ export function App() {
       <div className="app" data-ready={ready}>
         <TopBar />
         {editing ? (
-          <div className="workspace">
+          <div className="workspace" style={{ "--layers-width": `${prefs.layersWidth}px`, "--inspector-width": `${prefs.inspectorWidth}px` } as CSSProperties}>
             <ToolRail />
-            {prefs.layersOpen && <LayersPanel />}
+            {prefs.layersOpen && (
+              <>
+                <LayersPanel />
+                <Splitter label="Resize layers panel" pref="layersWidth" panel="left" min={160} max={360} />
+              </>
+            )}
             <main className="stage">
               <ToolOptions />
               <Viewport />
             </main>
             {prefs.inspectorOpen && (
-              <aside className="panel inspector" aria-label="Properties and findings">
-                <Inspector />
-                <IssuesPanel />
-              </aside>
+              <>
+                <Splitter label="Resize properties panel" pref="inspectorWidth" panel="right" min={240} max={520} />
+                <aside className="panel inspector" aria-label="Properties and findings">
+                  <Inspector />
+                  <IssuesPanel />
+                </aside>
+              </>
             )}
           </div>
         ) : source ? (

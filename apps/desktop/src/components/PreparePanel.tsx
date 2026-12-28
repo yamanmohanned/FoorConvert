@@ -208,6 +208,7 @@ export function PreparePanel() {
         {!vectorPage && (
           <fieldset>
             <legend>Cleanup</legend>
+            <Check label="Read hatched walls as solid" checked={params.fill_hatching} onChange={(v) => recipe({ fill_hatching: v })} />
             <Check label="Even out background shading" checked={params.normalize_background} onChange={(v) => recipe({ normalize_background: v })} />
             <Check label="Increase contrast" checked={params.enhance_contrast} onChange={(v) => recipe({ enhance_contrast: v })} />
             <Check label="Reduce noise" hint="Can remove very thin lines." checked={params.denoise} onChange={(v) => recipe({ denoise: v })} />

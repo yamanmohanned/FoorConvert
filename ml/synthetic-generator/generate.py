@@ -26,7 +26,7 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 BASE_VARIANTS = ("clean", "outline", "degraded", "rotated", "combined")
 # Harder conditions: a diagonal wall, half the resolution, furniture in the
 # rooms, and an uncorrected photograph.
-HARD_VARIANTS = ("diagonal", "lowres", "furnished", "photo")
+HARD_VARIANTS = ("diagonal", "lowres", "furnished", "photo", "hatched")
 VARIANTS = BASE_VARIANTS + HARD_VARIANTS
 SUPERSAMPLE = 3
 FONT_PATHS = (
@@ -262,6 +262,8 @@ class Style:
     solid: bool
     fill: int
     margin_mm: float = 1500
+    # Outline walls filled with 45° hatching.
+    hatch: bool = False
     # Vertical dimension values written bottom to top, as drafting standards ask.
     turned_dimensions: bool = False
 
@@ -327,6 +329,10 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
             canvas[mask & ~inner] = 20
     else:
         canvas[mask & ~inner] = 20
+        if style.hatch:
+            yy, xx = np.mgrid[0:h, 0:w]
+            spacing = 7 * SUPERSAMPLE
+            canvas[mask & ((xx + yy) % spacing < line)] = 20
     img = Image.fromarray(canvas)
     d = ImageDraw.Draw(img)
 
@@ -595,7 +601,7 @@ def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
     rng = random.Random(seed)
     curved = rng.random() < 0.2 and variant not in HARD_VARIANTS
     plan = layout(rng, curved=curved, chamfer=variant == "diagonal")
-    solid = variant != "outline" and not (variant == "degraded" and rng.random() < 0.2)
+    solid = variant not in ("outline", "hatched") and not (variant == "degraded" and rng.random() < 0.2)
     style = Style(
         px_per_mm=rng.uniform(0.07, 0.11),
         line=rng.choice((1, 2, 2)),
@@ -603,6 +609,7 @@ def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
         fill=rng.choice((15, 15, 15, 110)),
     )
     style.turned_dimensions = variant in HARD_VARIANTS
+    style.hatch = variant == "hatched"
     if variant == "lowres":
         style.px_per_mm *= 0.55
         style.line = 1

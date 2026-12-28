@@ -5,8 +5,11 @@
 - Measured only on synthetic plans. **Performance on real scans and photographs is
   unknown** and should be expected to be noticeably worse.
 - Plain wall openings without a door or window symbol are often missed or misread.
-- Furniture, symbols, hatching and patterned walls are not recognised; they may be kept
-  as unclassified linework or confuse wall detection.
+- Walls hatched at 45° are read. Other wall patterns (level or upright hatching, stipple,
+  concrete symbols) are not. Hatched areas that are not walls, such as a hatched floor or
+  section, may be read as solid; turn "Read hatched walls as solid" off.
+- Furniture and symbols are not recognised; they may be kept as unclassified linework or
+  confuse wall detection.
 - Text in images is read only beside lines (dimensions) and inside rooms (names). Other
   notes, areas and tags are not read. The reader can drop or confuse characters, so check
   every value before confirming a scale. Dimensions whose line is broken by the number,
@@ -34,4 +37,6 @@
 - Windows installer is unsigned: SmartScreen will warn.
 - macOS builds are not produced; Linux is used for development only.
 - No automatic updates.
+- No spatial index or viewport culling. Snapping stays fast to 20,000 entities; drawing
+  speed on very large documents has not been measured.
 - Large plans need memory: about 1.3 GB at 74 megapixels (see BENCHMARKS.md).
