@@ -250,7 +250,7 @@ pub fn convert(
             width: source_gray.width(),
             height: source_gray.height(),
         }),
-        preprocessing: options.preprocess.clone(),
+        preprocessing: params.clone(),
         source_to_working: pre.source_to_working,
         working_size: (pre.gray.width(), pre.gray.height()),
         ..Default::default()

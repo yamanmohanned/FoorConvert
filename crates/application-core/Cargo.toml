@@ -15,11 +15,14 @@ vectorization.workspace = true
 recognition-engine.workspace = true
 topology-engine.workspace = true
 cad-export.workspace = true
+validation-engine.workspace = true
+project-format.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+project-format.workspace = true
 image.workspace = true
 pdf-writer.workspace = true
