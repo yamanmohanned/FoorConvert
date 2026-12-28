@@ -330,12 +330,28 @@ fn binarize(gray: &GrayImage, method: Threshold) -> Mask {
     let global = |level: u8| Mask { width: w, height: h, data: gray.as_raw().iter().map(|&v| v <= level).collect() };
     match method {
         Threshold::Fixed { level } => global(level),
-        // Background normalisation already flattened the paper, so Otsu is
-        // enough; faint strokes are kept by lifting a very low split point.
-        Threshold::Auto => global(otsu_level(gray).clamp(96, 210)),
+        // Otsu splits large solid fills from everything else and can leave
+        // anti-aliased thin lines on the paper side, so the split is kept high
+        // relative to the paper.
+        Threshold::Auto => global(otsu_level(gray).clamp(ink_floor(gray), 210)),
         Threshold::Otsu => global(otsu_level(gray)),
         Threshold::Sauvola { window, k } => sauvola(gray, window.clamp(3, 501) as usize, k),
     }
+}
+
+/// The darkest level that still counts as ink: about 31% below the paper,
+/// which is taken to be the median of the page.
+fn ink_floor(gray: &GrayImage) -> u8 {
+    let mut histogram = [0usize; 256];
+    for &v in gray.as_raw() {
+        histogram[usize::from(v)] += 1;
+    }
+    let mut seen = 0;
+    let paper = histogram.iter().position(|&n| {
+        seen += n;
+        2 * seen >= gray.as_raw().len()
+    });
+    (paper.unwrap_or(255) * 69 / 100) as u8
 }
 
 fn sauvola(gray: &GrayImage, window: usize, k: f64) -> Mask {
@@ -433,5 +449,22 @@ mod tests {
         let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..Default::default() });
         assert!(out.ink.get(85, 200) && out.ink.get(515, 200));
         assert!(!out.ink.get(560, 200) && !out.ink.get(300, 200));
+    }
+
+    #[test]
+    fn soft_thin_lines_survive_beside_solid_walls() {
+        let mut img = GrayImage::from_pixel(300, 200, Luma([245]));
+        for y in 20..60 {
+            for x in 20..280 {
+                img.put_pixel(x, y, Luma([10]));
+            }
+        }
+        // An anti-aliased one pixel line, as on a photograph.
+        for x in 20..280 {
+            img.put_pixel(x, 120, Luma([150]));
+        }
+        let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..PreprocessParams::default() });
+        assert!(out.ink.get(150, 120));
+        assert!(!out.ink.get(150, 90));
     }
 }

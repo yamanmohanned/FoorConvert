@@ -23,7 +23,11 @@ from pathlib import Path
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-VARIANTS = ("clean", "outline", "degraded", "rotated", "combined")
+BASE_VARIANTS = ("clean", "outline", "degraded", "rotated", "combined")
+# Harder conditions: a diagonal wall, half the resolution, furniture in the
+# rooms, and an uncorrected photograph.
+HARD_VARIANTS = ("diagonal", "lowres", "furnished", "photo")
+VARIANTS = BASE_VARIANTS + HARD_VARIANTS
 SUPERSAMPLE = 3
 FONT_PATHS = (
     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
@@ -49,6 +53,8 @@ class Wall:
     t: float
     exterior: bool
     openings: list[Opening] = field(default_factory=list)
+    # How far the drawn body runs past each end; None keeps the default.
+    extend: tuple[float, float] | None = None
 
     @property
     def length(self) -> float:
@@ -80,7 +86,7 @@ class Plan:
     size: tuple[float, float] = (0.0, 0.0)
 
 
-def layout(rng: random.Random, curved: bool) -> Plan:
+def layout(rng: random.Random, curved: bool, chamfer: bool = False) -> Plan:
     plan = Plan()
     width = rng.randrange(8000, 16001, 500)
     height = rng.randrange(6000, 11001, 500)
@@ -121,6 +127,33 @@ def layout(rng: random.Random, curved: bool) -> Plan:
     split(0, 0, width, height, ext, ext, ext, ext, 0)
     plan.walls += partitions
     plan.rooms = leaves
+
+    cut = 0.0
+    if chamfer:
+        # Replace the top right corner with a diagonal wall, if the room there
+        # is large enough to lose it.
+        for i, (x0, y0, x1, y1) in enumerate(leaves):
+            if abs(x1 - (width - ext / 2)) < 1 and abs(y0 - ext / 2) < 1:
+                size = min(x1 - x0, y1 - y0) - 700
+                if size >= 900:
+                    cut = round(min(size, rng.uniform(1200, 2200)) / 50) * 50
+                    cut = min(cut, size + 400)
+                    inset = ext / 2 * math.sqrt(2)
+                    plan.rooms[i] = [
+                        (x0, y0),
+                        (width - cut - inset + ext / 2, y0),
+                        (x1, cut + inset - ext / 2),
+                        (x1, y1),
+                        (x0, y1),
+                    ]
+        if cut:
+            miter = ext / 2 * math.tan(math.pi / 8)
+            top.b, top.extend = (width - cut, 0), (ext / 2, miter)
+            right.a, right.extend = (width, cut), (miter, ext / 2)
+            slant = Wall((width - cut, 0), (width, cut), ext, True, extend=(miter, miter))
+            if slant.length > 1500:
+                slant.openings.append(Opening("window", (slant.length - 900) / 2, 900))
+            plan.walls.insert(4, slant)
 
     def junctions(wall: Wall) -> list[float]:
         """Distances along `wall` where other walls meet it."""
@@ -173,7 +206,8 @@ def layout(rng: random.Random, curved: bool) -> Plan:
             place(wall, "window", rng.choice([900, 1200, 1500, 1800, 2400]))
 
     # Free-standing columns and a stair in roomy leaves.
-    big = sorted(leaves, key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
+    # A chamfered room is kept free of columns and stairs.
+    big = sorted((r for r in leaves if len(r) == 4), key=lambda r: -(r[2] - r[0]) * (r[3] - r[1]))
     if big and rng.random() < 0.6:
         x0, y0, x1, y1 = big[0]
         if x1 - x0 > 3600 and y1 - y0 > 3000:
@@ -202,7 +236,8 @@ def layout(rng: random.Random, curved: bool) -> Plan:
         ang = math.degrees(math.asin(half / radius))
         plan.arc_walls.append(ArcWall((cx, cy), radius, 90 - ang, 90 + ang, ext))
 
-    for i, (x0, y0, x1, y1) in enumerate(leaves):
+    for i, room in enumerate(leaves):
+        x0, y0, x1, y1 = bounds(room)
         if x1 - x0 > 1800 and y1 - y0 > 1000:
             plan.labels.append((rng.choice(ROOM_NAMES), ((x0 + x1) / 2, y0 + (y1 - y0) * 0.22)))
 
@@ -210,6 +245,14 @@ def layout(rng: random.Random, curved: bool) -> Plan:
     plan.dimensions.append(((0, -off), (width, -off), width))
     plan.dimensions.append(((-off, 0), (-off, height), height))
     return plan
+
+
+def bounds(room) -> tuple[float, float, float, float]:
+    """Bounding box of a room given as a rectangle or as its corner points."""
+    if len(room) == 4 and not isinstance(room[0], tuple):
+        return room
+    xs, ys = zip(*room)
+    return min(xs), min(ys), max(xs), max(ys)
 
 
 @dataclass
@@ -239,13 +282,14 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
 
     line = style.line * SUPERSAMPLE
 
-    def rect_of(a, b, t, extend):
+    def rect_of(a, b, t, extend, extend_b=None):
         ux, uy = (b[0] - a[0]), (b[1] - a[1])
         n = math.hypot(ux, uy)
         ux, uy = ux / n, uy / n
         nx, ny = -uy, ux
         a2 = (a[0] - ux * extend, a[1] - uy * extend)
-        b2 = (b[0] + ux * extend, b[1] + uy * extend)
+        far = extend if extend_b is None else extend_b
+        b2 = (b[0] + ux * far, b[1] + uy * far)
         h2 = t / 2
         return [
             (a2[0] + nx * h2, a2[1] + ny * h2),
@@ -258,7 +302,8 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
     body = Image.new("L", (w, h), 0)
     bd = ImageDraw.Draw(body)
     for wall in plan.walls:
-        bd.polygon([T(p) for p in rect_of(wall.a, wall.b, wall.t, wall.t / 2 if wall.exterior else 0)], fill=255)
+        before, after = wall.extend or ((wall.t / 2,) * 2 if wall.exterior else (0, 0))
+        bd.polygon([T(p) for p in rect_of(wall.a, wall.b, wall.t, before, after)], fill=255)
     for arc in plan.arc_walls:
         pts_out, pts_in = [], []
         for i in range(181):
@@ -373,7 +418,12 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
          "thickness": a.t * style.px_per_mm}
         for a in plan.arc_walls
     ]
-    rooms = [[px((x0, y0)), px((x1, y0)), px((x1, y1)), px((x0, y1))] for x0, y0, x1, y1 in plan.rooms]
+    rooms = [
+        [px(p) for p in room]
+        if isinstance(room[0], tuple)
+        else [px((room[0], room[1])), px((room[2], room[1])), px((room[2], room[3])), px((room[0], room[3]))]
+        for room in plan.rooms
+    ]
     truth = {
         "px_per_mm": style.px_per_mm,
         "walls": truth_walls,
@@ -388,6 +438,86 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
         "dimensions": dims,
     }
     return img, truth
+
+
+def furnish(img: Image.Image, truth: dict, rng: random.Random) -> Image.Image:
+    """Thin-lined furniture inside rooms, which must not become walls or columns."""
+    d = ImageDraw.Draw(img)
+    k = truth["px_per_mm"]
+    taken = [c["center"] for c in truth["columns"]] + [p for flight in truth["stairs"] for t in flight for p in t]
+    for room in truth["rooms"]:
+        xs, ys = zip(*room)
+        x0, y0, x1, y1 = min(xs), min(ys), max(xs), max(ys)
+        for _ in range(rng.randint(1, 4)):
+            kind = rng.choice(("bed", "table", "sofa", "round", "counter"))
+            w, h = {"bed": (1500, 2000), "table": (1400, 800), "sofa": (2000, 850),
+                    "round": (900, 900), "counter": (1800, 600)}[kind]
+            w, h = w * k, h * k
+            if rng.random() < 0.5:
+                w, h = h, w
+            margin = 180 * k
+            if x1 - x0 < w + 2 * margin or y1 - y0 < h + 2 * margin:
+                continue
+            x, y = rng.uniform(x0 + margin, x1 - margin - w), rng.uniform(y0 + margin, y1 - margin - h)
+            if any(x - margin < px < x + w + margin and y - margin < py < y + h + margin for px, py in taken):
+                continue
+            taken.append((x + w / 2, y + h / 2))
+            box = [x, y, x + w, y + h]
+            if kind == "round":
+                d.ellipse(box, outline=60)
+                d.ellipse([x + w * 0.3, y + h * 0.3, x + w * 0.7, y + h * 0.7], outline=60)
+                continue
+            d.rectangle(box, outline=60)
+            if kind == "bed":
+                d.rectangle([x + w * 0.1, y + h * 0.06, x + w * 0.45, y + h * 0.22], outline=60)
+                d.rectangle([x + w * 0.55, y + h * 0.06, x + w * 0.9, y + h * 0.22], outline=60)
+            elif kind == "sofa":
+                d.rectangle([x + w * 0.08, y + h * 0.25, x + w * 0.92, y + h * 0.92], outline=60)
+            elif kind == "table":
+                for fx in (0.25, 0.75):
+                    d.rectangle([x + w * fx - 6, y - 14, x + w * fx + 6, y - 2], outline=60)
+                    d.rectangle([x + w * fx - 6, y + h + 2, x + w * fx + 6, y + h + 14], outline=60)
+            else:
+                d.ellipse([x + w * 0.1, y + h * 0.2, x + w * 0.3, y + h * 0.8], outline=60)
+                d.line([x + w * 0.5, y, x + w * 0.5, y + h], fill=60)
+    return img
+
+
+def photograph(img: Image.Image, truth: dict, rng: random.Random):
+    """A hand-held photograph of the print: mild perspective, uneven light, noise."""
+    w, h = img.size
+    jitter = lambda: rng.uniform(0.0, 0.035)
+    corners = [(w * jitter(), h * jitter()), (w * (1 - jitter()), h * jitter()),
+               (w * (1 - jitter()), h * (1 - jitter())), (w * jitter(), h * (1 - jitter()))]
+    source = [(0, 0), (w, 0), (w, h), (0, h)]
+
+    def solve(a, b):
+        rows, rhs = [], []
+        for (x, y), (u, v) in zip(a, b):
+            rows += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+            rhs += [u, v]
+        return np.linalg.solve(np.array(rows, float), np.array(rhs, float))
+
+    back = solve(corners, source)  # PIL maps output pixels to input pixels
+    forward = solve(source, corners)
+    img = img.transform((w, h), Image.PERSPECTIVE, tuple(back), resample=Image.BICUBIC, fillcolor=205)
+
+    def f(x, y):
+        a, b, c, d, e, g, p, q = forward
+        n = p * x + q * y + 1
+        return ((a * x + b * y + c) / n, (d * x + e * y + g) / n)
+
+    truth = map_truth(truth, f)
+    a = np.asarray(img).astype(np.float32)
+    nrng = np.random.default_rng(rng.randrange(2**32))
+    gx = np.linspace(0, 1, w, dtype=np.float32)
+    gy = np.linspace(0, 1, h, dtype=np.float32)[:, None]
+    a *= 0.96 - rng.uniform(0.12, 0.3) * (gx * rng.random() + gy * rng.random()) / 2
+    a += nrng.normal(0, rng.uniform(3, 7), a.shape)
+    img = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.6))
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", quality=rng.randint(65, 85))
+    return Image.open(buf).convert("L"), truth
 
 
 def map_truth(truth: dict, f) -> dict:
@@ -453,7 +583,8 @@ def degrade(img: Image.Image, truth: dict, rng: random.Random, variant: str):
 
 def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
     rng = random.Random(seed)
-    plan = layout(rng, curved=rng.random() < 0.2)
+    curved = rng.random() < 0.2 and variant not in HARD_VARIANTS
+    plan = layout(rng, curved=curved, chamfer=variant == "diagonal")
     solid = variant != "outline" and not (variant == "degraded" and rng.random() < 0.2)
     style = Style(
         px_per_mm=rng.uniform(0.07, 0.11),
@@ -461,7 +592,14 @@ def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
         solid=solid,
         fill=rng.choice((15, 15, 15, 110)),
     )
+    if variant == "lowres":
+        style.px_per_mm *= 0.55
+        style.line = 1
     img, truth = render(plan, style)
+    if variant == "furnished":
+        img = furnish(img, truth, rng)
+    if variant == "photo":
+        img, truth = photograph(img, truth, rng)
     img, truth = degrade(img, truth, rng, variant)
     truth.update(seed=seed, variant=variant, solid=solid, width=img.width, height=img.height)
     return img, truth

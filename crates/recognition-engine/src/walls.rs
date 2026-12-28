@@ -546,7 +546,8 @@ pub(crate) fn merge(plan: &PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Toler
     merge_collinear_walls(walls, tol, &bridge);
 }
 
-/// Square walls within 1° of the dominant direction (or its perpendicular).
+/// Square walls that are within 1° of the dominant direction (or its
+/// perpendicular), when the drawing itself supports it.
 pub(crate) fn orthogonalize(walls: &mut [WallDraft]) {
     let quarter = std::f64::consts::FRAC_PI_2;
     let mut bins = [0.0f64; 180];
@@ -586,7 +587,10 @@ pub(crate) fn orthogonalize(walls: &mut [WallDraft]) {
     for w in walls.iter_mut() {
         if let WallAxis::Line(s) = w.axis {
             let d = wrap(s.undirected_angle() - dominant);
-            if d.abs() <= 1.0f64.to_radians() {
+            // Only when it moves the ends by no more than tracing noise: a
+            // long wall one degree off is drawn that way.
+            let shift = s.length() / 2.0 * d.abs();
+            if d.abs() <= 1.0f64.to_radians() && shift <= (0.25 * w.thickness).max(1.5) {
                 let m = s.midpoint();
                 w.axis = WallAxis::Line(Segment::new(s.a.rotate_about(m, -d), s.b.rotate_about(m, -d)));
             }
