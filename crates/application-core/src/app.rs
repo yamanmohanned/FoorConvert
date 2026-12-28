@@ -140,6 +140,7 @@ impl App {
             "source": source,
             "document": session.view(),
             "license": self.license(),
+            "recent": crate::recent::list(&self.data_dir),
             "version": crate::APP_VERSION,
         })
     }
@@ -237,6 +238,7 @@ impl App {
         let project = self.session().project().map_err(text)?;
         project_format::save(path, &project).map_err(text)?;
         self.mark_saved();
+        crate::recent::remember(&self.data_dir, path, now());
         Ok(self.state())
     }
 
@@ -245,9 +247,16 @@ impl App {
         let backup = loaded.recovered_from_backup;
         self.session().open(loaded.project, backup.is_none()).map_err(text)?;
         self.discard_own_recovery();
+        crate::recent::remember(&self.data_dir, path, now());
         let mut state = self.state();
         state["recovered_from_backup"] = json!(backup);
         Ok(state)
+    }
+
+    /// Whether `path` is on the recent list, which is the only way the
+    /// interface may name a file to open.
+    pub fn is_recent(&self, path: &Path) -> bool {
+        crate::recent::list(&self.data_dir).iter().any(|r| Path::new(&r.path) == path)
     }
 
     fn open_bytes(&self, bytes: &[u8]) -> Result<Value, String> {

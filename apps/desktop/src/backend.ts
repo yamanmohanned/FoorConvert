@@ -13,6 +13,7 @@ export interface Backend {
   /** Each dialog-based action resolves to null when the user cancels it. */
   pickAndImport(): Promise<AppState | null>;
   openProject(): Promise<AppState | null>;
+  openRecent(path: string): Promise<AppState>;
   saveProject(saveAs: boolean, suggestedName: string): Promise<AppState | null>;
   exportFile(format: ExportFormat, options: ExportOptions, suggestedName: string): Promise<string | null>;
 }
@@ -27,6 +28,7 @@ const tauriBackend: Backend = {
     invoke("import_file", data, { headers: { "x-file-name": encodeURIComponent(name) } }),
   pickAndImport: () => invoke("pick_import"),
   openProject: () => invoke("open_project"),
+  openRecent: (path) => invoke("open_recent", { path }),
   saveProject: (saveAs) => invoke("save_project", { saveAs }),
   exportFile: (format, options) => invoke("export_file", { format, options }),
 };
@@ -74,6 +76,10 @@ const httpBackend: Backend = {
     const file = await pickFile(".fcproj");
     if (!file) return null;
     return (await request("open_project", {}, new Uint8Array(await file.arrayBuffer()))).json();
+  },
+  // A browser has no lasting file paths, so there is no recent list.
+  openRecent: async () => {
+    throw new Error("Recent projects are available in the desktop application.");
   },
   async saveProject(_saveAs, suggestedName) {
     download(`${suggestedName}.fcproj`, await this.bytes("project_bytes"));

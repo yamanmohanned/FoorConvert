@@ -50,6 +50,9 @@ jobs:
           pnpm test
           pnpm build
 
+      - name: Third-party notices are current
+        run: python scripts/third_party.py --check
+
       - name: Format and lint
         run: |
           cargo fmt --all --check

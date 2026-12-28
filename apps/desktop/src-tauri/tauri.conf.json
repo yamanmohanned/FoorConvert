@@ -28,6 +28,7 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "resources": { "../../../docs/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md" },
     "publisher": "VELQOR",
     "category": "Productivity",
     "shortDescription": "From static plans to editable geometry.",

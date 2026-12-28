@@ -16,6 +16,7 @@ import type {
   ExportOptions,
   License,
   Point,
+  RecentProject,
   Recovery,
   SourceSummary,
 } from "./types";
@@ -99,6 +100,7 @@ export interface Store {
   source: SourceSummary | null;
   doc: DocumentView | null;
   license: License | null;
+  recent: RecentProject[];
   version: string;
   imageUrl: string | null;
   /** Set when the user returns to preparation with a document open. */
@@ -127,6 +129,7 @@ export interface Store {
   adopt(state: AppState): Promise<void>;
   importFile(name?: string, data?: Uint8Array): Promise<void>;
   openProject(): Promise<void>;
+  openRecent(path: string): Promise<void>;
   saveProject(saveAs: boolean): Promise<void>;
   exportFile(format: ExportFormat, options: ExportOptions): Promise<boolean>;
   convert(): Promise<void>;
@@ -179,11 +182,21 @@ export const useStore = create<Store>()((set, get) => {
     return { doc, selection: get().selection.filter((id) => ids.has(id)), hover: null };
   }
 
+  const showProject = async (state: AppState) => {
+    await get().adopt(state);
+    set({ preparing: false, tool: "select" });
+    get().focusOn(null);
+    if (state.recovered_from_backup) {
+      get().toast("info", `The file was damaged. The backup copy was opened: ${state.recovered_from_backup}`);
+    }
+  };
+
   return {
     ready: false,
     source: null,
     doc: null,
     license: null,
+    recent: [],
     version: "",
     imageUrl: null,
     preparing: false,
@@ -218,6 +231,7 @@ export const useStore = create<Store>()((set, get) => {
       set({
         source: state.source,
         license: state.license,
+        recent: state.recent,
         version: state.version,
         ...withDocument(state.document),
         ...(newSource ? { selection: [], picks: [], preparing: false } : {}),
@@ -239,14 +253,12 @@ export const useStore = create<Store>()((set, get) => {
     async openProject() {
       await attempt("Opening project", async () => {
         const state = await backend.openProject();
-        if (!state) return;
-        await get().adopt(state);
-        set({ preparing: false, tool: "select" });
-        get().focusOn(null);
-        if (state.recovered_from_backup) {
-          get().toast("info", `The file was damaged. The backup copy was opened: ${state.recovered_from_backup}`);
-        }
+        if (state) await showProject(state);
       });
+    },
+
+    async openRecent(path) {
+      await attempt("Opening project", async () => showProject(await backend.openRecent(path)));
     },
 
     async saveProject(saveAs) {
@@ -255,7 +267,7 @@ export const useStore = create<Store>()((set, get) => {
       await attempt("Saving", async () => {
         const state = await backend.saveProject(saveAs, doc.name);
         if (!state) return;
-        set({ license: state.license, ...withDocument(state.document) });
+        set({ license: state.license, recent: state.recent, ...withDocument(state.document) });
         get().toast("info", "Project saved");
       });
     },

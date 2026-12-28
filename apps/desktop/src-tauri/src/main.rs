@@ -130,6 +130,20 @@ async fn open_project(app: AppHandle, shell: State<'_, Shell>) -> Result<Option<
     Ok(Some(state))
 }
 
+/// Open a project from the recent list. Other paths are refused.
+#[tauri::command]
+async fn open_recent(shell: State<'_, Shell>, path: String) -> Result<Value, String> {
+    let path = PathBuf::from(path);
+    if !shell.core.is_recent(&path) {
+        return Err("that project is no longer in the recent list".into());
+    }
+    let core = Arc::clone(&shell.core);
+    let from = path.clone();
+    let state = blocking(move || core.open_from(&from)).await?;
+    shell.set_project(state["recovered_from_backup"].is_null().then_some(path));
+    Ok(state)
+}
+
 #[tauri::command]
 async fn save_project(app: AppHandle, shell: State<'_, Shell>, save_as: bool) -> Result<Option<Value>, String> {
     let path = match shell.project().filter(|_| !save_as) {
@@ -252,6 +266,7 @@ fn main() {
             import_file,
             pick_import,
             open_project,
+            open_recent,
             save_project,
             export_file
         ])

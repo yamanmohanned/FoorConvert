@@ -5,12 +5,14 @@ pub mod app;
 pub mod commands;
 pub mod dimensions;
 pub mod pipeline;
+mod recent;
 pub mod session;
 pub mod source;
 pub mod view;
 
 pub use app::{App, Reply};
 pub use commands::{Command, Outcome};
+pub use recent::RecentProject;
 pub use session::{Session, SessionError};
 pub use view::DocumentView;
 

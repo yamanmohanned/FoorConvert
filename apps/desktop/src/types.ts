@@ -161,10 +161,17 @@ export interface License {
   problem: string | null;
 }
 
+export interface RecentProject {
+  path: string;
+  name: string;
+  opened: number;
+}
+
 export interface AppState {
   source: SourceSummary | null;
   document: DocumentView | null;
   license: License;
+  recent: RecentProject[];
   version: string;
   recovered_from_backup?: string | null;
 }

@@ -88,3 +88,21 @@ fn bad_requests_are_errors_not_crashes() {
     }
     assert!(app.dispatch("import", &json!({ "name": "x.exe" }), b"MZ\x90\x00".to_vec()).is_err());
 }
+
+#[test]
+fn saved_and_opened_projects_are_listed_as_recent() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let app = open(dir.path());
+    let path = dir.path().join("house.fcproj");
+    assert!(!app.is_recent(&path));
+    let state = app.save_to(&path).expect("save");
+    assert_eq!(state["recent"][0]["name"], "house");
+    let again = App::new(dir.path());
+    assert!(again.is_recent(&path));
+    again.open_from(&path).expect("open");
+    let state = call(&again, "state", json!({})).expect("state");
+    assert_eq!(state["recent"].as_array().map(Vec::len), Some(1));
+    // Deleted files drop off the list.
+    std::fs::remove_file(&path).expect("delete");
+    assert!(!again.is_recent(&path));
+}

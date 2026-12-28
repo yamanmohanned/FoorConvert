@@ -6,6 +6,8 @@ import { Wordmark } from "./TopBar";
 export function Welcome() {
   const importFile = useStore((s) => s.importFile);
   const openProject = useStore((s) => s.openProject);
+  const openRecent = useStore((s) => s.openRecent);
+  const recent = useStore((s) => s.recent);
   return (
     <main className="welcome">
       <div className="welcome-sheet">
@@ -37,6 +39,21 @@ export function Welcome() {
               <FolderOpen size={16} /> Open project
             </button>
           </div>
+          {recent.length > 0 && (
+            <section className="recent" aria-labelledby="recent-heading">
+              <h2 id="recent-heading">Recent projects</h2>
+              <ul>
+                {recent.map((r) => (
+                  <li key={r.path}>
+                    <button type="button" title={r.path} onClick={() => openRecent(r.path)}>
+                      <span>{r.name}</span>
+                      <time className="num">{new Date(r.opened * 1000).toLocaleDateString("en-GB")}</time>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
         </div>
       </div>
     </main>
