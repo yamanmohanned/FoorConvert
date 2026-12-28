@@ -1,6 +1,7 @@
 // GPU drawing of the document. Static geometry is rebuilt only when the
 // document or theme changes; pan and zoom just move the container.
 
+import "pixi.js/unsafe-eval"; // Lets PixiJS run under a CSP without eval.
 import { Application, Assets, ColorMatrixFilter, Container, Graphics, Sprite, Text, type Texture } from "pixi.js";
 
 import { dimensionPath, doorPath, strokes } from "../lib/snap";

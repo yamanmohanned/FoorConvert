@@ -1,0 +1,27 @@
+[package]
+name = "floorconvert-desktop"
+description = "FloorConvert desktop application"
+authors = ["VELQOR"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "FloorConvert"
+path = "src/main.rs"
+
+[dependencies]
+application-core.workspace = true
+project-format.workspace = true
+serde_json.workspace = true
+tauri = { version = "2.13", features = [] }
+tauri-plugin-dialog = "2.8"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+# Set by the Tauri CLI for production builds (embedded assets, no dev server).
+custom-protocol = ["tauri/custom-protocol"]

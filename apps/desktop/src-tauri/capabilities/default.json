@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "The interface may only call the application's own commands. It has no file system, shell or network access; files are reached through native dialogs opened by the Rust side.",
+  "windows": ["main"],
+  "permissions": []
+}

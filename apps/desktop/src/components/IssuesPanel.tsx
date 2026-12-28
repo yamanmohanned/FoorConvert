@@ -26,8 +26,8 @@ export function IssuesPanel() {
       <h2>
         Inspector
         <span className="counts num">
-          <b data-severity="error">{doc.summary.errors} errors</b>
-          <b data-severity="warning">{doc.summary.warnings} warnings</b>
+          <b data-severity="error">{doc.summary.errors} {doc.summary.errors === 1 ? "error" : "errors"}</b>
+          <b data-severity="warning">{doc.summary.warnings} {doc.summary.warnings === 1 ? "warning" : "warnings"}</b>
         </span>
       </h2>
       {shown.length === 0 && <p className="empty">No open findings. Compare the geometry with the source before export.</p>}
