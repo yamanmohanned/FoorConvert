@@ -65,7 +65,7 @@ fn fill(mask: &mut Mask, polygon: &Polygon) {
             }
         }
         xs.sort_by(f64::total_cmp);
-        for span in xs.chunks_exact(2) {
+        for span in xs.as_chunks::<2>().0 {
             let start = (span[0] - 0.5).ceil().max(0.0) as usize;
             let end = ((span[1] - 0.5).floor() + 1.0).max(0.0) as usize;
             for x in start..end.min(mask.width) {

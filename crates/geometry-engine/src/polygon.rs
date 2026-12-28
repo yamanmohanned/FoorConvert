@@ -172,7 +172,9 @@ impl Polygon {
             }
         }
         xs.sort_by(f64::total_cmp);
-        xs.chunks_exact(2)
+        xs.as_chunks::<2>()
+            .0
+            .iter()
             .max_by(|a, b| (a[1] - a[0]).total_cmp(&(b[1] - b[0])))
             .map(|s| Point::new((s[0] + s[1]) / 2.0, c.y))
     }

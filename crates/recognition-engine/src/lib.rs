@@ -57,6 +57,7 @@ pub fn recognize(
     let mut notes = Vec::new();
 
     let range = walls::thickness_range(&plan, options);
+    let stairs = features::stairs(&mut plan);
     let mut found = walls::from_solid_faces(&plan, range);
     found.extend(walls::from_arc_faces(&plan, range));
     check()?;
@@ -65,6 +66,8 @@ pub fn recognize(
         notes.push(format!("{} wall runs read from double-line (outline) walls.", double.len()));
     }
     found.extend(double);
+    let curved = walls::from_double_arcs(&mut plan, range);
+    found.extend(curved);
     let typical = walls::typical_thickness(&found).unwrap_or(range.0.max(8.0));
     let tol = Tolerances::for_thickness(typical);
 
@@ -73,6 +76,8 @@ pub fn recognize(
         walls::orthogonalize(&mut found);
     }
     walls::unify_thickness(&mut found);
+    walls::recover_stubs(&plan, &mut found, &tol);
+    walls::merge(&plan, &mut found, &tol);
     check()?;
 
     let mut openings = openings::between_collinear_walls(&mut plan, &mut found, &tol);
@@ -80,11 +85,11 @@ pub fn recognize(
     openings.extend(openings::against_crossing_walls(&mut plan, &mut found, &tol));
     topology_engine::snap_junctions(&mut found, &tol);
     walls::drop_fragments(&mut found, &mut openings, &tol);
+    openings.extend(openings::glazed_spans(&mut plan, &found));
     check()?;
 
     let columns = features::columns(&mut plan, &mut found, &mut openings, typical);
     features::consume_wall_linework(&mut plan, &found);
-    let stairs = features::stairs(&mut plan, typical);
     let text_regions = features::text_regions(&plan);
     check()?;
 

@@ -11,8 +11,10 @@ pub struct CropRect {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "method", rename_all = "snake_case")]
+#[derive(Default)]
 pub enum Threshold {
     /// Otsu when the page is evenly lit, Sauvola otherwise.
+    #[default]
     Auto,
     Otsu,
     /// Local adaptive threshold.
@@ -23,12 +25,6 @@ pub enum Threshold {
     Fixed {
         level: u8,
     },
-}
-
-impl Default for Threshold {
-    fn default() -> Self {
-        Threshold::Auto
-    }
 }
 
 /// Non-destructive preprocessing recipe. Applying it never changes the source.

@@ -111,14 +111,13 @@ pub(crate) fn consume_wall_linework(plan: &mut PlanEvidence, walls: &[WallDraft]
 
 const MIN_TREADS: usize = 5;
 
-/// Runs of equally spaced parallel lines.
-pub(crate) fn stairs(plan: &mut PlanEvidence, typical: f64) -> Vec<Vec<Segment>> {
-    let mut idx: Vec<usize> = (0..plan.lines.len())
-        .filter(|&i| {
-            let len = plan.lines[i].segment.length();
-            !plan.line_used[i] && len >= 1.5 * typical && len <= 25.0 * typical
-        })
-        .collect();
+/// Runs of equally spaced parallel lines. They are found before walls so that
+/// neighbouring treads are never read as double-line walls.
+pub(crate) fn stairs(plan: &mut PlanEvidence) -> Vec<Vec<Segment>> {
+    let min_step = 3.0 * plan.stroke_thin.max(2.0);
+    let max_step = 0.1 * plan.width.max(plan.height);
+    let mut idx: Vec<usize> =
+        (0..plan.lines.len()).filter(|&i| plan.lines[i].segment.length() >= 1.5 * min_step).collect();
     idx.sort_by(|&a, &b| plan.lines[b].segment.length().total_cmp(&plan.lines[a].segment.length()));
     let mut taken = vec![false; plan.lines.len()];
     let mut out = Vec::new();
@@ -149,7 +148,9 @@ pub(crate) fn stairs(plan: &mut PlanEvidence, typical: f64) -> Vec<Vec<Segment>>
             while end + 1 < group.len() && ((group[end + 1].0 - group[end].0) - step).abs() <= 0.2 * step + 1.5 {
                 end += 1;
             }
-            if end - k + 1 >= MIN_TREADS && step >= 0.6 * typical && step <= 4.0 * typical {
+            let length = plan.lines[group[k].1].segment.length();
+            let plausible = step >= min_step && step <= max_step && (1.5..=12.0).contains(&(length / step));
+            if end - k + 1 >= MIN_TREADS && plausible {
                 let treads = group[k..=end].iter().map(|&(_, j)| plan.lines[j].segment).collect();
                 for &(_, j) in &group[k..=end] {
                     taken[j] = true;

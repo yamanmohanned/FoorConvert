@@ -65,9 +65,25 @@ fn find_door(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> Option<DoorMatc
             .min_by(|x, y| x.0.total_cmp(&y.0))
     };
     let swing_of = |p: Point| if dir.cross(p - a) >= 0.0 { 1i8 } else { -1 };
+    // Arcs are often cut short by labels or by the leaf, so the drawn leaf is
+    // preferred and a quarter swing assumed otherwise.
     let angle_of = |sweep: f64| {
         let d = sweep.to_degrees();
-        if (60.0..=125.0).contains(&d) { 90.0 } else { d.clamp(30.0, 180.0) }
+        if (40.0..=125.0).contains(&d) { 90.0 } else { d.clamp(30.0, 180.0) }
+    };
+    let leaf_angle = |hinge: Point, closed: Point, radius: f64| {
+        plan.lines
+            .iter()
+            .filter_map(|l| {
+                let s = l.segment;
+                let (near, tip) = if s.a.distance(hinge) <= s.b.distance(hinge) { (s.a, s.b) } else { (s.b, s.a) };
+                let reach = tip.distance(hinge);
+                let attached = near.distance(hinge) <= t && s.length() >= 0.7 * radius && reach <= 1.2 * radius;
+                let angle = closed.dot((tip - hinge).normalized()).clamp(-1.0, 1.0).acos().to_degrees();
+                (attached && angle > 30.0).then_some(((reach - radius).abs(), angle))
+            })
+            .min_by(|x, y| x.0.total_cmp(&y.0))
+            .map(|(_, angle)| if (angle - 90.0).abs() <= 12.0 { 90.0 } else { angle })
     };
     let score = |radius: f64, expected: f64, sweep: f64| {
         let fit = 1.0 - ((radius - expected).abs() / expected).min(0.5);
@@ -94,15 +110,98 @@ fn find_door(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> Option<DoorMatc
         .into_iter()
         .filter_map(|(h, c)| c.map(|c| (h, c)))
         .min_by(|x, y| x.1.0.total_cmp(&y.1.0));
+
     single.map(|(hinge, (_, i, arc))| DoorMatch {
         kind: OpeningKind::Door {
             hinge,
             swing: swing_of(arc.mid_point()),
             leaves: 1,
-            open_angle_deg: angle_of(arc.sweep),
+            open_angle_deg: match hinge {
+                Hinge::A => leaf_angle(a, dir, arc.radius),
+                Hinge::B => leaf_angle(b, -dir, arc.radius),
+            }
+            .unwrap_or_else(|| angle_of(arc.sweep)),
         },
         confidence: score(arc.radius, width, arc.sweep),
         arcs: vec![i],
+    })
+}
+
+/// Fraction of a quarter circle from the closed position (`hinge` towards
+/// `closed`) that is drawn, for the best radius near `radius`.
+fn swing_support(plan: &PlanEvidence, hinge: Point, closed: Point, side: Point, radius: f64) -> (f64, f64) {
+    let near = |p: Point| {
+        [(0.0, 0.0), (1.5, 0.0), (-1.5, 0.0), (0.0, 1.5), (0.0, -1.5)]
+            .iter()
+            .any(|&(dx, dy)| plan.ink_at(p + Point::new(dx, dy)))
+    };
+    let steps = (radius * std::f64::consts::FRAC_PI_2 / 2.0).ceil().clamp(12.0, 600.0) as usize;
+    let mut best = (0.0, radius);
+    let mut r = 0.93 * radius;
+    while r <= 1.07 * radius {
+        let hits = (0..steps)
+            .filter(|&k| {
+                // The ends touch jambs and leaf, so only the middle counts.
+                let a = (0.12 + 0.76 * (k as f64 + 0.5) / steps as f64) * std::f64::consts::FRAC_PI_2;
+                near(hinge + closed * (r * a.cos()) + side * (r * a.sin()))
+            })
+            .count();
+        let support = hits as f64 / steps as f64;
+        if support > best.0 {
+            best = (support, r);
+        }
+        r += 1.0;
+    }
+    best
+}
+
+/// A swing drawn in pieces (crossed by other linework) does not yield a fitted
+/// arc; test directly for a quarter circle with its leaf.
+fn trace_door(plan: &mut PlanEvidence, a: Point, b: Point) -> Option<DoorMatch> {
+    let width = a.distance(b);
+    if width < 16.0 {
+        return None;
+    }
+    let dir = (b - a).normalized();
+    let leaf_drawn = |plan: &PlanEvidence, hinge: Point, side: Point, r: f64| {
+        let offsets = [-1.5, 0.0, 1.5];
+        offsets
+            .iter()
+            .map(|&d| {
+                let shift = dir * d;
+                plan.ink_fraction(Segment::new(hinge + side * (0.2 * r) + shift, hinge + side * (0.95 * r) + shift))
+            })
+            .fold(0.0, f64::max)
+            > 0.8
+    };
+    let mut best: Option<(f64, f64, Hinge, Point, f64)> = None;
+    for (hinge, at, closed) in [(Hinge::A, a, dir), (Hinge::B, b, -dir)] {
+        for side in [dir.perp(), -dir.perp()] {
+            let (support, r) = swing_support(plan, at, closed, side, width);
+            if support >= 0.8 && leaf_drawn(plan, at, side, r) && best.is_none_or(|x| support > x.0) {
+                best = Some((support, r, hinge, side, if dir.cross(side) > 0.0 { 1.0 } else { -1.0 }));
+            }
+        }
+    }
+    let (support, r, hinge, side, swing) = best?;
+    // Explain the fragments of this swing.
+    let at = if matches!(hinge, Hinge::A) { a } else { b };
+    let on_swing = |p: Point| (p.distance(at) - r).abs() <= 3.5 && (p - at).dot(side) >= -3.0;
+    for (i, l) in plan.lines.iter().enumerate() {
+        let s = l.segment;
+        if [s.a, s.midpoint(), s.b].into_iter().all(on_swing) {
+            plan.line_used[i] = true;
+        }
+    }
+    for (i, arc) in plan.arcs.iter().enumerate() {
+        if (0..=4).all(|k| on_swing(arc.point_at(f64::from(k) / 4.0))) {
+            plan.arc_used[i] = true;
+        }
+    }
+    Some(DoorMatch {
+        kind: OpeningKind::Door { hinge, swing: swing as i8, leaves: 1, open_angle_deg: 90.0 },
+        confidence: 0.8 * support,
+        arcs: Vec::new(),
     })
 }
 
@@ -127,8 +226,9 @@ fn glazing_lines(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> usize {
     lines
 }
 
-fn classify(plan: &mut PlanEvidence, wall: usize, a: Point, b: Point, t: f64) -> (Opening, bool) {
-    if let Some(m) = find_door(plan, a, b, t) {
+fn classify(plan: &mut PlanEvidence, host: (usize, bool), a: Point, b: Point, t: f64) -> (Opening, bool) {
+    let (wall, outline) = host;
+    if let Some(m) = find_door(plan, a, b, t).or_else(|| trace_door(plan, a, b)) {
         for i in m.arcs {
             plan.arc_used[i] = true;
         }
@@ -137,7 +237,9 @@ fn classify(plan: &mut PlanEvidence, wall: usize, a: Point, b: Point, t: f64) ->
         return (Opening { wall, a, b, kind: m.kind, confidence: m.confidence }, true);
     }
     let lines = glazing_lines(plan, a, b, t);
-    if lines >= 2 {
+    // Outline walls already contribute two face lines.
+    let needed = if outline { 3 } else { 2 };
+    if lines >= needed {
         consume_span_lines(plan, a, b, t);
         let confidence = if lines >= 3 { 0.9 } else { 0.7 };
         return (Opening { wall, a, b, kind: OpeningKind::Window, confidence }, true);
@@ -221,6 +323,22 @@ pub(crate) fn between_collinear_walls(
         if pa.distance(pb) < MIN_WIDTH * t {
             continue;
         }
+        // A third piece of the same wall inside the gap means these two ends do
+        // not face each other.
+        let occupied = slots.iter().enumerate().any(|(k, w)| {
+            k != i
+                && k != j
+                && w.is_some_and(|w| {
+                    let WallAxis::Line(c) = w.axis else { return false };
+                    let (lo, hi) = Segment::new(pa, pb).projected_interval(&c);
+                    c.angle_between(&merged) < 0.05
+                        && merged.line_distance(c.midpoint()) <= t / 2.0
+                        && hi.min(pa.distance(pb)) - lo.max(0.0) > 1.0
+                })
+        });
+        if occupied {
+            continue;
+        }
         // Another wall passing through the gap means these are separate walls.
         let span = Segment::new(pa.lerp(pb, 0.03), pa.lerp(pb, 0.97));
         let crossed = slots.iter().enumerate().any(|(k, w)| {
@@ -231,7 +349,8 @@ pub(crate) fn between_collinear_walls(
         if crossed || plan.solid_fraction(span) > 0.5 {
             continue;
         }
-        let (opening, evidenced) = classify(plan, i, pa, pb, t);
+        let outline = plan.solid_fraction(s) < 0.3;
+        let (opening, evidenced) = classify(plan, (i, outline), pa, pb, t);
         // Without door or window evidence only moderate widths are credible.
         if !evidenced && pa.distance(pb) > 14.0 * t {
             continue;
@@ -264,15 +383,60 @@ pub(crate) fn between_collinear_walls(
     openings
 }
 
+/// Windows in outline drawings: the faces run through and a third line lies
+/// along the middle of the wall.
+pub(crate) fn glazed_spans(plan: &mut PlanEvidence, walls: &[WallDraft]) -> Vec<Opening> {
+    let mut openings = Vec::new();
+    for (i, w) in walls.iter().enumerate() {
+        let WallAxis::Line(s) = w.axis else { continue };
+        // Only walls that are not filled can show their glazing this way.
+        if plan.solid_fraction(s) > 0.3 {
+            continue;
+        }
+        let t = w.thickness;
+        for k in 0..plan.lines.len() {
+            let l = plan.lines[k].segment;
+            if plan.line_used[k]
+                || l.length() < (2.0 * t).max(20.0)
+                || l.angle_between(&s) > 0.04
+                || s.line_distance(l.midpoint()) > 0.22 * t
+                || s.line_distance(l.a) > 0.22 * t + 1.0
+            {
+                continue;
+            }
+            let (lo, hi) = s.projected_interval(&l);
+            let (lo, hi) = (lo.max(0.0), hi.min(s.length()));
+            if hi - lo < 0.9 * l.length() || hi - lo > MAX_WIDTH * t {
+                continue;
+            }
+            let dir = s.direction();
+            let (a, b) = (s.a + dir * lo, s.a + dir * hi);
+            consume_span_lines(plan, a, b, t);
+            openings.push(Opening { wall: i, a, b, kind: OpeningKind::Window, confidence: 0.75 });
+        }
+    }
+    openings
+}
+
 /// Distance along the ray from `p` to the face of the first crossing wall.
-fn cast_to_wall(walls: &[WallDraft], skip: usize, p: Point, dir: Point, max: f64) -> Option<(f64, usize)> {
+/// Walls are lengthened by their thickness so that a ray also finds a corner
+/// that has not been closed yet.
+pub(crate) fn cast_to_wall(walls: &[WallDraft], skip: usize, p: Point, dir: Point, max: f64) -> Option<(f64, usize)> {
+    let own = walls[skip].thickness;
     let ray = Segment::new(p, p + dir * max);
     let mut best: Option<(f64, usize)> = None;
     for (j, w) in walls.iter().enumerate() {
         if j == skip {
             continue;
         }
-        let outline = w.axis.footprint(w.thickness).outer;
+        let axis = match w.axis {
+            WallAxis::Line(s) => {
+                let reach = s.direction() * w.thickness.max(own);
+                WallAxis::Line(Segment::new(s.a - reach, s.b + reach))
+            }
+            arc => arc,
+        };
+        let outline = axis.footprint(w.thickness).outer;
         for k in 0..outline.len() {
             let edge = Segment::new(outline[k], outline[(k + 1) % outline.len()]);
             if edge.angle_between(&ray) < 0.35 {
@@ -316,10 +480,22 @@ pub(crate) fn against_crossing_walls(
             let far = end + dir * d;
             // Order the jambs along the host axis direction.
             let (a, b) = if at_start { (far, end) } else { (end, far) };
+            // A stub of the crossing corner is not part of the opening.
+            let trimmed = |from: Point, to: Point| {
+                let step = (to - from).normalized();
+                let limit = 0.3 * from.distance(to);
+                let mut d = 0.0;
+                while d < limit && plan.solid_at(from + step * (d + 0.5)) {
+                    d += 1.0;
+                }
+                from + step * d
+            };
+            let (a, b) = (trimmed(a, b), trimmed(b, a));
             if plan.solid_fraction(Segment::new(a.lerp(b, 0.05), a.lerp(b, 0.95))) > 0.4 {
                 continue;
             }
-            let (opening, evidenced) = classify(plan, i, a, b, t);
+            let outline = plan.solid_fraction(s) < 0.3;
+            let (opening, evidenced) = classify(plan, (i, outline), a, b, t);
             if !evidenced {
                 continue;
             }

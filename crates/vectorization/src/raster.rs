@@ -41,11 +41,12 @@ pub fn vectorize_raster(ink: &Mask, options: VectorizeOptions) -> Evidence {
     for c in ink.components() {
         if c.width().max(c.height()) <= glyph_max {
             let solid_px = c.pixels.iter().filter(|&&(x, y)| solid.data[y as usize * w + x as usize]).count();
-            // Compact filled squares are column candidates, not text.
-            if c.fill_ratio() > 0.85
-                && solid_px * 10 > c.pixels.len() * 8
-                && c.width().min(c.height()) as f64 >= stroke.solid_min
-            {
+            // Compact filled squares and discs are column candidates, not text.
+            let (short, long) = (c.width().min(c.height()) as f64, c.width().max(c.height()) as f64);
+            let square = c.fill_ratio() > 0.85 && short >= stroke.solid_min;
+            // A filled disc covers about 0.785 of its box.
+            let disc = c.fill_ratio() > 0.72 && short >= 0.9 * long && short >= 2.0 * stroke.solid_min;
+            if (square || disc) && solid_px * 10 > c.pixels.len() * 8 {
                 continue;
             }
             glyphs.push((

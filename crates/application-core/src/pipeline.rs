@@ -121,7 +121,7 @@ fn add_raster_content(evidence: &mut Evidence, ink: &Mask) {
     evidence.arcs.extend(extra.arcs);
     evidence.blobs.extend(extra.blobs);
     evidence.solid = evidence.solid.or(&extra.solid);
-    evidence.ink = covered.and_not(&Mask::new(ink.width, ink.height)).or(&evidence.ink).or(ink);
+    evidence.ink = covered.or(ink);
 }
 
 /// Text layer of a vector page: dimensions, room labels and other text.

@@ -1,5 +1,5 @@
 use document_model::WallAxis;
-use geometry_engine::{Arc, Point, Segment, Tolerances, normalize_angle};
+use geometry_engine::{Arc, Point, Segment, Tolerances, normalize_angle, ring_area};
 use topology_engine::{WallDraft, merge_collinear_walls};
 
 use crate::{PlanEvidence, RecognitionOptions};
@@ -157,42 +157,102 @@ fn angular_overlap(a: &Arc, b: &Arc) -> Option<(f64, f64)> {
     (sweep > 0.2).then_some((second.start, sweep))
 }
 
+/// A thin line closed at both ends by oblique ticks or arrow strokes is a
+/// dimension line and never a wall face.
+fn is_dimension_line(plan: &PlanEvidence, index: usize) -> bool {
+    let s = plan.lines[index].segment;
+    let tolerance = (2.0 * plan.stroke_thin).max(4.0);
+    let ticked = |end: Point| {
+        plan.lines.iter().enumerate().any(|(j, m)| {
+            let m = m.segment;
+            j != index
+                && m.length() <= (0.2 * s.length()).min(30.0 * plan.stroke_thin.max(2.0))
+                && m.distance_to(end) <= tolerance
+                && (25f64.to_radians()..=65f64.to_radians()).contains(&s.angle_between(&m))
+        })
+    };
+    s.length() >= 12.0 * plan.stroke_thin.max(2.0) && ticked(s.a) && ticked(s.b)
+}
+
+struct LinePair {
+    /// Face-to-face thickness.
+    d: f64,
+    /// The longer line; its direction defines the axis.
+    i: usize,
+    j: usize,
+    /// Overlapping stretch, measured along line `i`.
+    lo: f64,
+    hi: f64,
+}
+
+/// A pair drawn inside the band of a slightly thicker pair is glazing or a
+/// threshold, not a thinner wall.
+fn nested_in(plan: &PlanEvidence, inner: &LinePair, outer: &LinePair) -> bool {
+    if outer.d < 1.5 * inner.d || outer.d > 2.8 * inner.d {
+        return false;
+    }
+    let base = plan.lines[inner.i].segment;
+    let dir = base.direction();
+    let n = dir.perp();
+    let offset = |k: usize| (plan.lines[k].segment.midpoint() - base.a).dot(n);
+    if base.angle_between(&plan.lines[outer.i].segment) > PARALLEL / 2.0 {
+        return false;
+    }
+    let (o1, o2) = (offset(outer.i), offset(outer.j));
+    let (low, high) = (o1.min(o2) - 1.5, o1.max(o2) + 1.5);
+    if ![inner.i, inner.j].iter().all(|&k| offset(k) >= low && offset(k) <= high) {
+        return false;
+    }
+    let along = |k: usize, u: f64| {
+        let l = plan.lines[k].segment;
+        (l.a + l.direction() * u - base.a).dot(dir)
+    };
+    let (a, b) = (along(outer.i, outer.lo), along(outer.i, outer.hi));
+    let overlap = inner.hi.min(a.max(b)) - inner.lo.max(a.min(b));
+    overlap >= 0.6 * (inner.hi - inner.lo)
+}
+
 /// Walls drawn as two thin parallel lines (empty or hatched in between).
 pub(crate) fn from_double_lines(plan: &PlanEvidence, range: (f64, f64), solid: &[WallDraft]) -> Vec<WallDraft> {
     let solid_length: f64 = solid.iter().map(|w| w.axis.length()).sum();
     let outline_style = solid_length < 0.6 * plan.width.max(plan.height);
     let t_solid = typical_thickness(solid);
-    let min_t = range.0.max(3.0 * plan.stroke_thin + 2.0);
+    let min_t = range.0.max(2.0 * plan.stroke_thin + 2.0);
     let min_len = (2.5 * min_t).max(24.0);
+    let dimension: Vec<bool> = (0..plan.lines.len()).map(|i| is_dimension_line(plan, i)).collect();
 
-    let mut pairs: Vec<(f64, usize, usize)> = Vec::new();
+    let mut pairs: Vec<LinePair> = Vec::new();
     for i in 0..plan.lines.len() {
         let a = plan.lines[i].segment;
-        if a.length() < min_len {
+        if a.length() < min_len || dimension[i] || plan.line_used[i] {
             continue;
         }
         for j in i + 1..plan.lines.len() {
             let b = plan.lines[j].segment;
-            if b.length() < min_len || a.angle_between(&b) > PARALLEL / 2.0 {
+            if b.length() < min_len || dimension[j] || plan.line_used[j] || a.angle_between(&b) > PARALLEL / 2.0 {
                 continue;
             }
             let d = a.line_distance(b.midpoint()) + plan.stroke_thin;
             if d >= min_t && d <= range.1.min(90.0) && a.overlap_length(&b) >= (2.5 * d).max(min_len) {
-                pairs.push((d, i, j));
+                let (i, j) = if a.length() >= b.length() { (i, j) } else { (j, i) };
+                let longer = plan.lines[i].segment;
+                let (lo, hi) = longer.projected_interval(&plan.lines[j].segment);
+                pairs.push(LinePair { d, i, j, lo: lo.max(0.0), hi: hi.min(longer.length()) });
             }
         }
     }
-    pairs.sort_by(|a, b| a.0.total_cmp(&b.0).then((a.1, a.2).cmp(&(b.1, b.2))));
+    let nested: Vec<bool> = pairs.iter().map(|p| pairs.iter().any(|o| nested_in(plan, p, o))).collect();
+    let mut keep = nested.iter().map(|n| !n);
+    pairs.retain(|_| keep.next().unwrap_or(true));
+
+    pairs.sort_by(|a, b| a.d.total_cmp(&b.d).then((a.i, a.j).cmp(&(b.i, b.j))));
     let mut covered = vec![Coverage::default(); plan.lines.len()];
     let mut walls: Vec<WallDraft> = Vec::new();
-    for (d, i, j) in pairs {
-        let (i, j) = if plan.lines[i].segment.length() >= plan.lines[j].segment.length() { (i, j) } else { (j, i) };
+    for LinePair { d, i, j, lo, hi } in pairs {
         let a = plan.lines[i].segment;
         let b = plan.lines[j].segment;
         let dir = a.direction();
         let side = dir.perp() * dir.perp().dot(b.midpoint() - a.a).signum();
-        let (lo, hi) = a.projected_interval(&b);
-        let (lo, hi) = (lo.max(0.0), hi.min(a.length()));
         for (u0, u1) in covered[i].uncovered(lo, hi) {
             if u1 - u0 < 2.0 * d {
                 continue;
@@ -221,15 +281,18 @@ pub(crate) fn from_double_lines(plan: &PlanEvidence, range: (f64, f64), solid: &
                 continue;
             }
             // The interior must be empty or hatched, not another solid wall.
+            // A single line along the middle is window glazing.
             let interior = plan.ink_fraction(axis);
-            if interior > 0.45 || (!outline_style && t_solid.is_some_and(|ts| t < 0.45 * ts)) {
+            if interior > 0.9 || (!outline_style && (interior > 0.45 || t_solid.is_some_and(|ts| t < 0.45 * ts))) {
                 continue;
             }
             covered[i].add(u0, u1);
             covered[j].add(base.min(end), base.max(end));
-            walls.push(WallDraft { axis: WallAxis::Line(axis), thickness: t, confidence: 0.75 * (1.0 - interior) });
+            let confidence = 0.75 * (1.0 - interior.min(0.5));
+            walls.push(WallDraft { axis: WallAxis::Line(axis), thickness: t, confidence });
         }
     }
+    drop_thickness_outliers(&mut walls);
     if !outline_style {
         // Among solid walls, only accept partitions that join them at both ends.
         walls.retain(|w| {
@@ -239,6 +302,159 @@ pub(crate) fn from_double_lines(plan: &PlanEvidence, range: (f64, f64), solid: &
         });
     }
     walls
+}
+
+/// A few pairs far thicker than the rest are lines that merely run parallel
+/// (for example a dimension line beside a facade).
+fn drop_thickness_outliers(walls: &mut Vec<WallDraft>) {
+    let Some(typical) = typical_thickness(walls) else { return };
+    let total: f64 = walls.iter().map(|w| w.axis.length()).sum();
+    let heavy: f64 = walls.iter().filter(|w| w.thickness > 2.8 * typical).map(|w| w.axis.length()).sum();
+    if heavy < 0.25 * total {
+        walls.retain(|w| w.thickness <= 2.8 * typical);
+    }
+}
+
+/// Curved walls drawn as two concentric thin arcs.
+pub(crate) fn from_double_arcs(plan: &mut PlanEvidence, range: (f64, f64)) -> Vec<WallDraft> {
+    let mut order: Vec<usize> = (0..plan.arcs.len()).collect();
+    order.sort_by(|&a, &b| plan.arcs[b].length().total_cmp(&plan.arcs[a].length()));
+    let mut walls = Vec::new();
+    for &i in &order {
+        if plan.arc_used[i] {
+            continue;
+        }
+        let one = plan.arcs[i];
+        let partner = order.iter().copied().find(|&j| {
+            let other = plan.arcs[j];
+            let d = (other.radius - one.radius).abs() + plan.stroke_thin;
+            j != i
+                && !plan.arc_used[j]
+                && d >= range.0
+                && d <= range.1.min(90.0)
+                && one.radius.min(other.radius) >= 3.0 * d
+                && other.center.distance(one.center) <= 0.35 * d + 0.02 * one.radius
+                && angular_overlap(&one, &other).is_some_and(|(_, sweep)| sweep >= 0.7 * one.sweep.min(other.sweep))
+        });
+        let Some(j) = partner else { continue };
+        let other = plan.arcs[j];
+        let Some((start, sweep)) = angular_overlap(&one, &other) else { continue };
+        let t = (other.radius - one.radius).abs() + plan.stroke_thin;
+        let axis = Arc::new(one.center.midpoint(other.center), (one.radius + other.radius) / 2.0, start, sweep);
+        let on = axis.tessellate(1.0);
+        let interior = on.iter().filter(|&&p| plan.ink_at(p)).count() as f64 / on.len() as f64;
+        if axis.length() < 3.0 * t || interior > 0.45 {
+            continue;
+        }
+        plan.arc_used[i] = true;
+        plan.arc_used[j] = true;
+        walls.push(WallDraft { axis: WallAxis::Arc(axis), thickness: t, confidence: 0.75 * (1.0 - interior) });
+    }
+    walls
+}
+
+/// Short pieces of wall between an opening and a junction are too small to be
+/// found from their faces. Recover them from filled blocks and door arcs.
+pub(crate) fn recover_stubs(plan: &PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Tolerances) {
+    let mut stubs = block_stubs(plan, walls);
+    stubs.extend(jamb_stubs(plan, walls, tol));
+    walls.extend(stubs);
+}
+
+/// Filled blocks in line with a wall, of its thickness, with opening linework
+/// attached to them.
+fn block_stubs(plan: &PlanEvidence, walls: &[WallDraft]) -> Vec<WallDraft> {
+    let mut out = Vec::new();
+    for blob in &plan.blobs {
+        let area = ring_area(&blob.outline).abs();
+        let found = walls.iter().find_map(|w| {
+            {
+                let WallAxis::Line(s) = w.axis else { return None };
+                let (t, dir) = (w.thickness, s.direction());
+                let n = dir.perp();
+                let span = |f: Point| {
+                    blob.outline
+                        .iter()
+                        .map(|&p| (p - s.a).dot(f))
+                        .fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)))
+                };
+                let ((u0, u1), (v0, v1)) = (span(dir), span(n));
+                let fits = ((v0 + v1) / 2.0).abs() <= 0.2 * t
+                    && (0.75..=1.25).contains(&((v1 - v0) / t))
+                    && u1 - u0 <= 3.0 * t
+                    && area >= 0.85 * (u1 - u0) * (v1 - v0)
+                    && u0.max(u1 - s.length()) <= 24.0 * t
+                    && -u1 <= 24.0 * t;
+                if !fits {
+                    return None;
+                }
+                // Columns stand free; a jamb has glazing, leaf or arc lines beside it.
+                let attached = [u0 - 4.0, u1 + 4.0].iter().any(|&u| {
+                    (0..=8).any(|k| {
+                        let v = (k as f64 / 8.0 - 0.5) * (t + 4.0);
+                        plan.ink_at(s.a + dir * u + n * v)
+                    })
+                });
+                attached.then(|| Segment::new(s.a + dir * u0, s.a + dir * u1))
+            }
+            .map(|axis| (axis, w.thickness))
+        });
+        if let Some((axis, thickness)) = found {
+            out.push(WallDraft { axis: WallAxis::Line(axis), thickness, confidence: 0.8 });
+        }
+    }
+    out
+}
+
+/// A swing arc whose far jamb has no wall, but which is a short, drawn distance
+/// from a crossing wall, implies a stub between them.
+fn jamb_stubs(plan: &PlanEvidence, walls: &[WallDraft], tol: &Tolerances) -> Vec<WallDraft> {
+    let mut out: Vec<WallDraft> = Vec::new();
+    for (i, arc) in plan.arcs.iter().enumerate() {
+        if plan.arc_used[i] || arc.sweep < 0.7 || arc.sweep > 3.4 {
+            continue;
+        }
+        for (k, host) in walls.iter().enumerate() {
+            let WallAxis::Line(s) = host.axis else { continue };
+            let (t, dir) = (host.thickness, s.direction());
+            if arc.radius < 2.0 * t || arc.radius > 24.0 * t || s.line_distance(arc.center) > t / 2.0 + tol.snap {
+                continue;
+            }
+            for end in [arc.start_point(), arc.end_point()] {
+                let radial = (end - arc.center).normalized();
+                if radial.cross(dir).abs() > 0.1 {
+                    continue;
+                }
+                let near = s.a + dir * (arc.center - s.a).dot(dir);
+                let far = near + dir * (radial.dot(dir).signum() * arc.radius);
+                for (jamb, other) in [(near, far), (far, near)] {
+                    let has_wall = walls.iter().chain(&out).any(|w| w.axis.distance_to(jamb) <= tol.snap + 0.3 * t);
+                    // The other jamb must be where the host wall ends.
+                    let anchored = s.a.distance(other).min(s.b.distance(other)) <= t.max(6.0) + tol.snap;
+                    if has_wall || !anchored {
+                        continue;
+                    }
+                    let outward = (jamb - other).normalized();
+                    let reach = (4.0 * t).max(40.0);
+                    let Some((distance, hit)) = crate::openings::cast_to_wall(walls, k, jamb, outward, reach) else {
+                        continue;
+                    };
+                    let stop = jamb + outward * distance;
+                    let drawn = |offset: f64| {
+                        let n = dir.perp() * offset;
+                        distance < 3.0 || plan.ink_fraction(Segment::new(jamb + n, stop + n)) > 0.6
+                    };
+                    let half = (t - plan.stroke_thin) / 2.0;
+                    let solid = distance >= 3.0 && plan.solid_fraction(Segment::new(jamb, stop)) > 0.8;
+                    if solid || (drawn(half) && drawn(-half)) {
+                        let axis = Segment::new(jamb, stop + outward * (walls[hit].thickness / 2.0));
+                        out.push(WallDraft { axis: WallAxis::Line(axis), thickness: t, confidence: 0.6 });
+                    }
+                }
+            }
+        }
+    }
+    out
 }
 
 /// Length-weighted median thickness.
@@ -257,6 +473,7 @@ pub(crate) fn typical_thickness(walls: &[WallDraft]) -> Option<f64> {
 
 /// Join fragments of one wall: overlapping, or bridged by solid material.
 pub(crate) fn merge(plan: &PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Tolerances) {
+    let walls_snapshot = walls.clone();
     let bridge = |a: &WallDraft, b: &WallDraft, gap: f64| {
         let (WallAxis::Line(s), WallAxis::Line(o)) = (a.axis, b.axis) else { return false };
         if gap <= tol.snap {
@@ -265,7 +482,17 @@ pub(crate) fn merge(plan: &PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Toler
         let ends = [(s.a, o.a), (s.a, o.b), (s.b, o.a), (s.b, o.b)];
         let (p, q) =
             ends.into_iter().min_by(|x, y| x.0.distance(x.1).total_cmp(&y.0.distance(y.1))).unwrap_or((s.b, o.a));
-        gap <= 4.0 * a.thickness.max(b.thickness) && plan.solid_fraction(Segment::new(p, q)) > 0.92
+        let t = a.thickness.max(b.thickness);
+        // A facade is broken where a partition joins it; the partition ends
+        // in the gap.
+        let junction = gap <= 1.5 * t && {
+            let middle = p.midpoint(q);
+            walls_snapshot.iter().any(|w| {
+                let WallAxis::Line(c) = w.axis else { return false };
+                c.angle_between(&s) > 0.3 && c.distance_to(middle) <= t / 2.0 + w.thickness / 2.0 + tol.snap
+            })
+        };
+        junction || (gap <= 4.0 * t && plan.solid_fraction(Segment::new(p, q)) > 0.92)
     };
     merge_collinear_walls(walls, tol, &bridge);
 }
