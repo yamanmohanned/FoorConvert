@@ -112,6 +112,14 @@ jobs:
           pnpm test
           pnpm build
 
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
+
       - name: Rust tests
         run: cargo test --workspace --locked
 
@@ -146,20 +154,54 @@ jobs:
       - name: Smoke test the installed application
         shell: pwsh
         run: |
-          cargo install tauri-driver --locked
-          # The WebDriver must match the WebView2 runtime, which can differ from
-          # the Edge browser whose driver the runner image provides.
-          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
-          $webview = (Get-ItemProperty $key).pv
-          Invoke-WebRequest "https://msedgedriver.microsoft.com/$webview/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP/edgedriver.zip"
-          Expand-Archive "$env:RUNNER_TEMP/edgedriver.zip" "$env:RUNNER_TEMP/edgedriver" -Force
-          $native = "$env:RUNNER_TEMP/edgedriver/msedgedriver.exe"
-          Write-Output "::notice::WebView2 runtime $webview; $(& $native --version)"
-          $driver = Start-Process tauri-driver -ArgumentList "--native-driver", "`"$native`"" -PassThru -NoNewWindow
-          Start-Sleep -Seconds 3
-          $output = node tests/e2e/desktop-smoke.mjs "$env:INSTALLED" "$env:RUNNER_TEMP/desktop" 2>&1 | Out-String
+          # The test opens a DevTools port from outside the program: by machine
+          # policy and, failing that, by environment variable in a non-elevated
+          # process (WebView2 ignores the variable in elevated ones). The shipped
+          # application itself never opens a port.
+          $port = 9222
+          $arguments = "--remote-debugging-port=$port"
+          $plan = (Resolve-Path tests/fixtures/synthetic-plan.png).Path
+          $name = Split-Path $env:INSTALLED -Leaf
+          $policy = "HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments"
+
+          function Wait-Port {
+            foreach ($i in 1..40) {
+              try {
+                $targets = Invoke-RestMethod "http://127.0.0.1:$port/json/list" -TimeoutSec 2
+                if ($targets | Where-Object { $_.type -eq "page" }) { return $true }
+              } catch { }
+              Start-Sleep -Seconds 1
+            }
+            return $false
+          }
+          function Stop-App {
+            Get-Process FloorConvert -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 3
+          }
+
+          $method = $null
+          New-Item -Path $policy -Force | Out-Null
+          New-ItemProperty -Path $policy -Name $name -Value $arguments -PropertyType String -Force | Out-Null
+          Start-Process -FilePath $env:INSTALLED -ArgumentList "`"$plan`""
+          if (Wait-Port) { $method = "machine policy" }
+          Remove-ItemProperty -Path $policy -Name $name
+          if (-not $method) {
+            Stop-App
+            $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS = $arguments
+            runas /trustlevel:0x20000 "`"$env:INSTALLED`" `"$plan`""
+            if (Wait-Port) { $method = "non-elevated process" }
+          }
+          if (-not $method) {
+            $lines = Get-CimInstance Win32_Process -Filter "Name='msedgewebview2.exe'" |
+              Where-Object { $_.CommandLine -notmatch "--type=" } | ForEach-Object { $_.CommandLine }
+            Write-Output "::error::no DevTools port. WebView2 command line: $lines"
+            Stop-App
+            exit 1
+          }
+          Write-Output "::notice::DevTools port opened by $method"
+          $output = node tests/e2e/desktop-smoke.mjs --cdp $port "$env:RUNNER_TEMP/desktop" 2>&1 | Out-String
           $code = $LASTEXITCODE
-          Stop-Process -Id $driver.Id -ErrorAction SilentlyContinue
+          Stop-App
           Write-Output $output
           $summary = ($output.Trim() -split "`n" | Select-Object -First 12) -join "%0A"
           if ($code -ne 0) { Write-Output "::error::$summary"; exit 1 }
