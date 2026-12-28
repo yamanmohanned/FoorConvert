@@ -101,6 +101,7 @@ dependencies = [
  "image",
  "image-processing",
  "pdf-import",
+ "pdf-writer",
  "recognition-engine",
  "serde",
  "serde_json",

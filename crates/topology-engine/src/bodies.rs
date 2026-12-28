@@ -1,5 +1,7 @@
 //! Drawable wall bodies with mitred corners.
 
+use std::collections::HashMap;
+
 use document_model::WallAxis;
 use geometry_engine::{Point, Polygon, Segment, boolean};
 
@@ -49,7 +51,8 @@ pub fn wall_outline(walls: &[WallDraft], i: usize, snap: f64) -> Polygon {
 
 /// Union of all wall bodies with the given opening rectangles removed.
 pub fn wall_bodies(walls: &[WallDraft], cuts: &[Polygon], snap: f64) -> Vec<Polygon> {
-    let outlines: Vec<Polygon> = (0..walls.len()).map(|i| wall_outline(walls, i, snap)).collect();
+    let mut outlines: Vec<Polygon> = (0..walls.len()).map(|i| wall_outline(walls, i, snap)).collect();
+    weld(&mut outlines);
     let mut result = boolean::difference(&boolean::union(&outlines), cuts);
     // The boolean engine works on a fixed grid; snap back coordinates that
     // should be exact and drop collinear vertices.
@@ -60,6 +63,26 @@ pub fn wall_bodies(walls: &[WallDraft], cuts: &[Polygon], snap: f64) -> Vec<Poly
         }
     }
     result
+}
+
+/// Corners computed separately for two walls differ in the last digits; make
+/// them identical so the union leaves no seam between the walls.
+fn weld(outlines: &mut [Polygon]) {
+    const REACH: f64 = 1e-3;
+    let cell = |p: Point| ((p.x / REACH).round() as i64, (p.y / REACH).round() as i64);
+    let mut seen: HashMap<(i64, i64), Point> = HashMap::new();
+    for p in outlines.iter_mut().flat_map(|o| o.outer.iter_mut()) {
+        let (x, y) = cell(*p);
+        let near = (-1..=1)
+            .flat_map(|dx| (-1..=1).map(move |dy| (x + dx, y + dy)))
+            .find_map(|key| seen.get(&key).filter(|q| q.distance(*p) <= REACH).copied());
+        match near {
+            Some(q) => *p = q,
+            None => {
+                seen.insert((x, y), *p);
+            }
+        }
+    }
 }
 
 fn simplify(ring: &mut Vec<Point>) {
@@ -100,6 +123,20 @@ mod tests {
         assert_eq!(out[0].outer.len(), 4, "{:?}", out[0].outer);
         assert_eq!(out[0].holes.len(), 1);
         assert!((out[0].area() - (110.0 * 90.0 - 90.0 * 70.0)).abs() < 0.05, "{}", out[0].area());
+    }
+
+    #[test]
+    fn inexact_corners_leave_no_seam() {
+        let (w, h) = (8000.0 / 3.0 * 3.000_000_4, 4800.0 + 1.0 / 7.0);
+        let walls = [
+            wall((0.1 / 3.0, 0.0), (w, 0.0)),
+            wall((w, 0.000_01), (w, h)),
+            wall((w, h), (0.0, h + 0.000_013)),
+            wall((0.0, h), (0.1 / 3.0, 0.000_004)),
+        ];
+        let out = wall_bodies(&walls, &[], 1.0);
+        assert_eq!(out.len(), 1, "{out:?}");
+        assert_eq!(out[0].holes.len(), 1);
     }
 
     #[test]

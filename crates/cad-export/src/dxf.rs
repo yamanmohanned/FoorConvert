@@ -196,6 +196,14 @@ pub fn write_dxf(drawing: &Drawing) -> String {
     // Fixed handles for tables and the model / paper space records.
     let (vport_t, ltype_t, layer_t, style_t, view_t, ucs_t, appid_t, dim_t, block_t) =
         ("8", "5", "2", "3", "6", "7", "9", "A", "1");
+    let dimension_text = drawing
+        .shapes
+        .iter()
+        .find_map(|item| match item.shape {
+            Shape::Dimension { text_height, .. } => Some(text_height),
+            _ => None,
+        })
+        .unwrap_or(2.5);
     let model = "1F";
     let paper = "1B";
 
@@ -288,6 +296,12 @@ pub fn write_dxf(drawing: &Drawing) -> String {
     b.tag(100, "AcDbDimStyleTable");
     b.record("DIMSTYLE", dim_t, "AcDbDimStyleTableRecord", "Standard");
     b.tag(70, 0);
+    b.real(40, 1.0);
+    b.real(41, dimension_text * 0.6);
+    b.real(42, dimension_text * 0.25);
+    b.real(44, dimension_text * 0.5);
+    b.real(140, dimension_text);
+    b.real(147, dimension_text * 0.25);
     b.tag(0, "ENDTAB");
 
     b.table("BLOCK_RECORD", block_t, block_names.len() + 2);
@@ -448,6 +462,20 @@ pub fn write_dxf(drawing: &Drawing) -> String {
     w.point(10, min);
     w.tag(9, "$EXTMAX");
     w.point(10, max);
+    // Applications redraw dimensions from these variables, so they must match
+    // the drawing's scale rather than the 2.5 unit default.
+    w.tag(9, "$DIMSCALE");
+    w.real(40, 1.0);
+    for (name, value) in [
+        ("$DIMTXT", dimension_text),
+        ("$DIMASZ", dimension_text * 0.6),
+        ("$DIMEXE", dimension_text * 0.5),
+        ("$DIMEXO", dimension_text * 0.25),
+        ("$DIMGAP", dimension_text * 0.25),
+    ] {
+        w.tag(9, name);
+        w.real(40, value);
+    }
     w.end_section();
     w.section("CLASSES");
     w.end_section();
