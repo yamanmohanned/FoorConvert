@@ -33,8 +33,8 @@ jobs:
 
       - name: Toolchains
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt
-          rustup default stable
+          rustup toolchain install
+          rustup show active-toolchain
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -95,8 +95,8 @@ jobs:
 
       - name: Toolchains
         run: |
-          rustup toolchain install stable --profile minimal
-          rustup default stable
+          rustup toolchain install
+          rustup show active-toolchain
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -127,11 +127,32 @@ jobs:
           "INSTALLED=$($exe.FullName)" >> $env:GITHUB_ENV
           Write-Output "::notice::installed to $($exe.DirectoryName); installer $([math]::Round($installer.Length / 1MB, 1)) MB"
 
+      - name: Check that the installed application starts
+        shell: pwsh
+        run: |
+          $app = Start-Process -FilePath $env:INSTALLED -PassThru
+          Start-Sleep -Seconds 10
+          if ($app.HasExited) {
+            $crash = Get-Content "$env:APPDATA\com.velqor.floorconvert\last-crash.txt" -Raw -ErrorAction SilentlyContinue
+            Write-Output "::error::the application exited with code $($app.ExitCode) $crash"
+            exit 1
+          }
+          Write-Output "::notice::the application is still running after 10 s, window title '$((Get-Process -Id $app.Id).MainWindowTitle)'"
+          Stop-Process -Id $app.Id
+
       - name: Smoke test the installed application
         shell: pwsh
         run: |
           cargo install tauri-driver --locked
-          $driver = Start-Process tauri-driver -ArgumentList "--native-driver", "`"$env:EdgeWebDriver\msedgedriver.exe`"" -PassThru -NoNewWindow
+          # The WebDriver must match the WebView2 runtime, which can differ from
+          # the Edge browser whose driver the runner image provides.
+          $key = "HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}"
+          $webview = (Get-ItemProperty $key).pv
+          Invoke-WebRequest "https://msedgedriver.microsoft.com/$webview/edgedriver_win64.zip" -OutFile "$env:RUNNER_TEMP/edgedriver.zip"
+          Expand-Archive "$env:RUNNER_TEMP/edgedriver.zip" "$env:RUNNER_TEMP/edgedriver" -Force
+          $native = "$env:RUNNER_TEMP/edgedriver/msedgedriver.exe"
+          Write-Output "::notice::WebView2 runtime $webview; $(& $native --version)"
+          $driver = Start-Process tauri-driver -ArgumentList "--native-driver", "`"$native`"" -PassThru -NoNewWindow
           Start-Sleep -Seconds 3
           $output = node tests/e2e/desktop-smoke.mjs "$env:INSTALLED" "$env:RUNNER_TEMP/desktop" 2>&1 | Out-String
           $code = $LASTEXITCODE

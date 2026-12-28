@@ -89,7 +89,7 @@ impl Calibration {
             let l = r.length_units();
             (n + l * r.distance_mm, d + l * l)
         });
-        (den > 0.0).then(|| num / den)
+        (den > 0.0).then_some(num / den)
     }
 
     /// `k·L − d` in millimetres for every valid reference.

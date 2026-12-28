@@ -76,7 +76,7 @@ pub fn recognize(
         walls::orthogonalize(&mut found);
     }
     walls::unify_thickness(&mut found);
-    walls::recover_stubs(&plan, &mut found, &tol);
+    walls::recover_stubs(&mut plan, &mut found, &tol);
     walls::merge(&plan, &mut found, &tol);
     check()?;
 

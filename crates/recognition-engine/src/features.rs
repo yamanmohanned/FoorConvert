@@ -33,6 +33,15 @@ pub(crate) fn columns(
                 (0..n).map(move |k| s.point_at(k as f64 / n as f64))
             })
             .collect();
+        // Filled material lying almost wholly on walls is wall, for example
+        // the L-shaped block left at a corner between two windows.
+        let on_walls = samples
+            .iter()
+            .filter(|&&p| walls.iter().any(|w| w.axis.distance_to(p) <= w.thickness / 2.0 + 0.15 * typical))
+            .count();
+        if on_walls * 10 > samples.len() * 8 {
+            continue;
+        }
         let round = fit_circle(&samples).filter(|f| {
             f.rms < 0.05 * f.radius + 0.4
                 && (std::f64::consts::PI * f.radius * f.radius - area).abs() < 0.12 * area

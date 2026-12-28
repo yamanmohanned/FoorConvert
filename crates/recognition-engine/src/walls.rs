@@ -1,5 +1,5 @@
 use document_model::WallAxis;
-use geometry_engine::{Arc, Point, Segment, Tolerances, normalize_angle, ring_area};
+use geometry_engine::{Arc, BBox, Point, Segment, Tolerances, normalize_angle, ring_area};
 use topology_engine::{WallDraft, merge_collinear_walls};
 
 use crate::{PlanEvidence, RecognitionOptions};
@@ -355,10 +355,59 @@ pub(crate) fn from_double_arcs(plan: &mut PlanEvidence, range: (f64, f64)) -> Ve
 
 /// Short pieces of wall between an opening and a junction are too small to be
 /// found from their faces. Recover them from filled blocks and door arcs.
-pub(crate) fn recover_stubs(plan: &PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Tolerances) {
+pub(crate) fn recover_stubs(plan: &mut PlanEvidence, walls: &mut Vec<WallDraft>, tol: &Tolerances) {
     let mut stubs = block_stubs(plan, walls);
     stubs.extend(jamb_stubs(plan, walls, tol));
     walls.extend(stubs);
+    walls.extend(corner_stubs(plan, typical_thickness(walls)));
+}
+
+/// An L-shaped filled block is the corner left between two openings. Each of
+/// its arms is a wall stub; the block itself is consumed.
+fn corner_stubs(plan: &mut PlanEvidence, typical: Option<f64>) -> Vec<WallDraft> {
+    let Some(t) = typical else { return Vec::new() };
+    let mut out = Vec::new();
+    plan.blobs.retain(|blob| {
+        let b = BBox::from_points(blob.outline.iter().copied());
+        let (w, h) = (b.width(), b.height());
+        let area = ring_area(&blob.outline).abs();
+        // Room for both arms, stubby, and clearly not a filled rectangle.
+        if w.min(h) < 1.25 * t || w.max(h) > 8.0 * t || area > 0.84 * w * h {
+            return true;
+        }
+        for (x, sx) in [(b.min.x, 1.0), (b.max.x, -1.0)] {
+            for (y, sy) in [(b.min.y, 1.0), (b.max.y, -1.0)] {
+                // Arm thickness from the area of an L with these overall sides:
+                // area = s·(w + h − s).
+                let d = (w + h) * (w + h) - 4.0 * area;
+                let s = (w + h - d.max(0.0).sqrt()) / 2.0;
+                if !(0.7 * t..=1.35 * t).contains(&s) {
+                    continue;
+                }
+                // Sample the edges too: a few vertices alone can also
+                // describe a round column.
+                let ring = &blob.outline;
+                let on_arms = (0..ring.len()).all(|i| {
+                    let edge = Segment::new(ring[i], ring[(i + 1) % ring.len()]);
+                    (0..8).all(|k| {
+                        let p = edge.point_at(f64::from(k) / 8.0);
+                        let (u, v) = ((p.x - x) * sx, (p.y - y) * sy);
+                        u <= s + 0.2 * t || v <= s + 0.2 * t
+                    })
+                });
+                if on_arms {
+                    let corner = Point::new(x + sx * s / 2.0, y + sy * s / 2.0);
+                    for end in [Point::new(x + sx * w, corner.y), Point::new(corner.x, y + sy * h)] {
+                        let axis = WallAxis::Line(Segment::new(corner, end));
+                        out.push(WallDraft { axis, thickness: s, confidence: 0.75 });
+                    }
+                    return false;
+                }
+            }
+        }
+        true
+    });
+    out
 }
 
 /// Filled blocks in line with a wall, of its thickness, with opening linework

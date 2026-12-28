@@ -144,3 +144,18 @@ fn conversion_is_deterministic() {
     let b = serde_json::to_string(&sheet.convert()).expect("serialize");
     assert_eq!(a, b);
 }
+
+#[test]
+fn corner_between_two_windows_is_wall_not_a_column() {
+    let mut s = solid_plan();
+    // Openings in the top and right facades leave an L-shaped block between them.
+    s.rect(560, 100, 750, 120, 255);
+    s.rect(780, 150, 800, 300, 255);
+    for d in [1.0, 10.0, 19.0] {
+        s.line((560.0, 100.0 + d), (750.0, 100.0 + d));
+        s.line((780.0 + d, 150.0), (780.0 + d, 300.0));
+    }
+    let doc = s.convert();
+    assert_eq!(count(&doc, "column"), 0);
+    assert_eq!(count(&doc, "window"), 3);
+}
