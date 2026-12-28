@@ -12,6 +12,7 @@ use thiserror::Error;
 use vectorization::{Evidence, VectorizeOptions, from_vectors, vectorize_raster};
 
 use crate::dimensions::{dimension_line, parse_dimension};
+use crate::raster_text;
 use crate::source::{SourceAsset, SourceError};
 
 #[derive(Debug, Error)]
@@ -35,6 +36,8 @@ pub struct ConvertOptions {
     pub keep_unclassified: bool,
     /// Use native PDF paths when the page has them.
     pub use_vectors: bool,
+    /// Read dimension values and room names from the pixels of raster sources.
+    pub read_text: bool,
     pub min_wall_thickness: Option<f64>,
     pub max_wall_thickness: Option<f64>,
 }
@@ -49,6 +52,7 @@ impl Default for ConvertOptions {
             orthogonalize: true,
             keep_unclassified: true,
             use_vectors: true,
+            read_text: true,
             min_wall_thickness: None,
             max_wall_thickness: None,
         }
@@ -275,6 +279,11 @@ pub fn convert(
         }
     }
     lap("recognize", &mut timings);
+    if options.read_text && !use_vectors {
+        progress.stage("Reading text", 0.85)?;
+        raster_text::read(&mut document, &evidence.glyphs, &pre.gray, progress)?;
+        lap("read text", &mut timings);
+    }
     progress.stage("Done", 1.0)?;
     Ok(Converted { document, working: pre.gray, timings })
 }

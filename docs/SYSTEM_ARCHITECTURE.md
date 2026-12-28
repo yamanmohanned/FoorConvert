@@ -21,6 +21,7 @@ Tauri shell (src-tauri)    dev-server (browser testing only)
 | `image-processing` | Decoding with limits, preprocessing, binary masks |
 | `pdf-import` | Page inspection, rendering, native path and text extraction |
 | `vectorization` | Raster or vector input → common `Evidence` |
+| `text-recognition` | Local reading of dimension values and room names in images |
 | `recognition-engine` | Rule-based interpretation of evidence into entities |
 | `topology-engine` | Wall merging, junctions, joined wall bodies, rooms |
 | `validation-engine` | Quality findings |

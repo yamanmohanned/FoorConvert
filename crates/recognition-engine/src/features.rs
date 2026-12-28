@@ -1,4 +1,4 @@
-//! Columns, stairs and text regions.
+//! Columns and stairs.
 
 use document_model::{ColumnShape, WallAxis};
 use geometry_engine::{Point, Segment, fit_circle, point_in_ring, ring_area, ring_centroid};
@@ -173,25 +173,4 @@ pub(crate) fn stairs(plan: &mut PlanEvidence) -> Vec<Vec<Segment>> {
         }
     }
     out
-}
-
-/// Number of glyph clusters (words or labels).
-pub(crate) fn text_regions(plan: &PlanEvidence) -> usize {
-    let mut boxes = plan.glyphs.clone();
-    boxes.retain(|(a, b)| b.y - a.y >= 5.0);
-    boxes.sort_by(|a, b| a.0.x.total_cmp(&b.0.x));
-    let mut clusters: Vec<(Point, Point, usize)> = Vec::new();
-    for (a, b) in boxes {
-        let h = b.y - a.y;
-        let joined = clusters.iter_mut().find(|c| a.x - c.1.x <= h && b.y >= c.0.y && a.y <= c.1.y);
-        match joined {
-            Some(c) => {
-                c.0 = Point::new(c.0.x.min(a.x), c.0.y.min(a.y));
-                c.1 = Point::new(c.1.x.max(b.x), c.1.y.max(b.y));
-                c.2 += 1;
-            }
-            None => clusters.push((a, b, 1)),
-        }
-    }
-    clusters.iter().filter(|c| c.2 >= 2).count()
 }

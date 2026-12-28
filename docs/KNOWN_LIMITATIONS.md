@@ -7,7 +7,12 @@
 - Plain wall openings without a door or window symbol are often missed or misread.
 - Furniture, symbols, hatching and patterned walls are not recognised; they may be kept
   as unclassified linework or confuse wall detection.
-- No OCR: text in images is not read (room names, dimensions). PDF text is read.
+- Text in images is read only beside lines (dimensions) and inside rooms (names). Other
+  notes, areas and tags are not read. The reader can drop or confuse characters, so check
+  every value before confirming a scale. Dimensions whose line is broken by the number,
+  and numbers touching their line, are not suggested. Measured only on one font.
+- Photographs that are not corrected for perspective place junctions several centimetres
+  off. Set the four corners first.
 - Elliptical or free-form walls are not reconstructed as curves.
 - One floor plan per conversion; no multi-sheet alignment.
 
@@ -29,4 +34,4 @@
 - Windows installer is unsigned: SmartScreen will warn.
 - macOS builds are not produced; Linux is used for development only.
 - No automatic updates.
-- Large plans (tens of megapixels) have not been benchmarked.
+- Large plans need memory: about 1.3 GB at 74 megapixels (see BENCHMARKS.md).

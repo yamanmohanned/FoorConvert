@@ -51,6 +51,7 @@ class Prediction:
 
         self.walls, self.arc_walls, self.doors, self.windows, self.openings = [], [], [], [], []
         self.columns, self.stairs, self.rooms = [], [], []
+        self.dimensions, self.room_names = [], []
         for e in doc["entities"].values():
             kind = e["kind"]
             if kind == "wall":
@@ -86,6 +87,10 @@ class Prediction:
                 self.stairs.append({"center": ((min(xs) + max(xs)) / 2, (min(ys) + max(ys)) / 2), "n": len(e["treads"])})
             elif kind == "room":
                 self.rooms.append([src(p) for p in e["outline"]["outer"]])
+                self.room_names.append(e.get("label", ""))
+            elif kind == "dimension":
+                a, b = src(e["p1"]), src(e["p2"])
+                self.dimensions.append({"center": ((a[0] + b[0]) / 2, (a[1] + b[1]) / 2), "mm": e.get("stated_mm")})
 
 
 def sample(a, b, step=3.0):
@@ -257,6 +262,19 @@ def evaluate_one(truth, doc, acc):
     acc["rooms_pred"] += len(pr)
     for i, j in pairs:
         acc.setdefault("room_iou", []).append(ious[i][j])
+        inside = [t["text"] for t in truth["texts"] if tr[i][int(t["center"][1]), int(t["center"][0])]]
+        if inside:
+            acc["room_names_truth"] += 1
+            acc["room_names_right"] += pred.room_names[j] in inside
+            acc["room_names_wrong"] += bool(pred.room_names[j]) and pred.room_names[j] not in inside
+
+    lines = [{"center": ((t["a"][0] + t["b"][0]) / 2, (t["a"][1] + t["b"][1]) / 2), "mm": t["mm"]}
+             for t in truth["dimensions"]]
+    pairs = match(lines, pred.dimensions, center_distance(0.03 * max(size)))
+    right = sum(pred.dimensions[j]["mm"] == lines[i]["mm"] for i, j in pairs)
+    acc["dimensions_truth"] += len(lines)
+    acc["dimensions_right"] += right
+    acc["dimensions_wrong"] += len(pred.dimensions) - right
 
 
 def prf(tp, truth, pred):
@@ -293,6 +311,8 @@ def summarise(acc, times):
     out["door_hinge_accuracy"] = round(acc["door_hinge_ok"] / n, 3) if n else None
     out["door_swing_accuracy"] = round(acc["door_swing_ok"] / n, 3) if n else None
     out["room_iou"] = quantiles(acc.get("room_iou"))
+    out["dimension_values"] = {"read": acc["dimensions_right"], "wrong": acc["dimensions_wrong"], "n_truth": acc["dimensions_truth"]}
+    out["room_names"] = {"read": acc["room_names_right"], "wrong": acc["room_names_wrong"], "n_truth": acc["room_names_truth"]}
     out["cli_seconds"] = quantiles(times)
     return out
 
@@ -350,6 +370,7 @@ def main() -> None:
               f"  junction recall={r['junction_recall']} err={r['junction_error_mm']}")
         print("   " + "  ".join(f"{n} F1={r[n]['f1']}(P={r[n]['precision']},R={r[n]['recall']})" for n in ("doors", "windows", "openings")))
         print("   " + "  ".join(f"{n} F1={r[n]['f1']}(P={r[n]['precision']},R={r[n]['recall']})" for n in ("columns", "stairs", "rooms")))
+        print(f"   dimensions {r['dimension_values']}  room names {r['room_names']}")
         print(f"   hinge={r['door_hinge_accuracy']} swing={r['door_swing_accuracy']} thick_mm={r['thickness_error_mm']} time_s={r['cli_seconds']}")
 
 

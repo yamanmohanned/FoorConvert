@@ -212,6 +212,7 @@ export interface ConvertOptions {
   orthogonalize: boolean;
   keep_unclassified: boolean;
   use_vectors: boolean;
+  read_text: boolean;
 }
 
 export type ExportFormat = "dxf" | "svg" | "pdf" | "png" | "json" | "csv";

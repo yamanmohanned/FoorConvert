@@ -43,3 +43,9 @@ export function niceScale(maxPx: number, pxPerUnit: number): { units: number; px
   const units = step * power;
   return { units, px: units * pxPerUnit };
 }
+
+/** Whether suggested dimensions imply one scale, within five percent. */
+export function scalesAgree(dimensions: { p1: { x: number; y: number }; p2: { x: number; y: number }; stated_mm: number | null }[]): boolean {
+  const scales = dimensions.map((d) => (d.stated_mm ?? 0) / Math.hypot(d.p2.x - d.p1.x, d.p2.y - d.p1.y));
+  return scales.length < 2 || Math.max(...scales) <= 1.05 * Math.min(...scales);
+}

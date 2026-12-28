@@ -12,6 +12,7 @@ document-model.workspace = true
 image-processing.workspace = true
 pdf-import.workspace = true
 vectorization.workspace = true
+text-recognition.workspace = true
 recognition-engine.workspace = true
 topology-engine.workspace = true
 cad-export.workspace = true

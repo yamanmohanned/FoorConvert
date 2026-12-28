@@ -250,6 +250,14 @@ export function PreparePanel() {
         <fieldset>
           <legend>Reconstruction</legend>
           <Check label="Find rooms" checked={options.detect_rooms} onChange={(detect_rooms) => update({ detect_rooms })} />
+          {!vectorPage && (
+            <Check
+              label="Read dimensions and room names"
+              hint="Runs on this computer. Check what it reads."
+              checked={options.read_text}
+              onChange={(read_text) => update({ read_text })}
+            />
+          )}
           <Check
             label="Square nearly right-angled walls"
             hint="Diagonal and curved walls are kept as drawn."

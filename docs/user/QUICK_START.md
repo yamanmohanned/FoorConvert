@@ -5,7 +5,8 @@
 2. **Prepare.** Pick the page, rotate or crop if needed, and convert. The defaults suit a
    clean drawing.
 3. **Set the scale.** Choose *Set scale*, click the two ends of a length you know, and type
-   it. Until you do, all lengths are pixels and are labelled as such.
+   it, or pick one of the dimension values read from the drawing after checking it. Until
+   you do, all lengths are pixels and are labelled as such.
 4. **Review.** Work through the quality inspector. Amber marks what needs your judgement.
 5. **Correct.** Fix walls, doors and windows with the tools on the left. Everything can be
    undone.

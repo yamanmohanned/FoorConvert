@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 
 import { backend } from "../backend";
 import { ACTION_LABELS, DEFAULT_SHORTCUTS, chord, formatChord, type ActionId } from "../lib/shortcuts";
-import { MM_PER, formatLength } from "../lib/units";
+import { MM_PER, formatLength, scalesAgree } from "../lib/units";
 import { useStore } from "../store";
 import type { AppState, ExportFormat, ExportOptions, ExportReport, Unit } from "../types";
 import { Check, Modal } from "./ui";
@@ -85,8 +85,13 @@ function Calibrate() {
 
       {suggestions.length > 0 && (
         <section>
-          <h3>Dimensions read from the PDF</h3>
+          <h3>Dimensions read from the drawing</h3>
           <p>Use one only after checking it against the drawing.</p>
+          {!scalesAgree(suggestions) && (
+            <p className="warning" role="alert">
+              These values imply different scales, so at least one of them is wrong.
+            </p>
+          )}
           <div className="row">
             {suggestions.map((d, i) => (
               <button

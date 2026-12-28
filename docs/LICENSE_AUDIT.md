@@ -13,11 +13,14 @@ program) and [sbom.cdx.json](sbom.cdx.json); CI fails if they are out of date.
 | Inter, JetBrains Mono | SIL OFL 1.1 | Bundling permitted; not sold on their own |
 | Microsoft WebView2 bootstrapper | Microsoft distribution terms | Redistribution is the intended use; owner to accept terms |
 | NSIS installer stub | zlib/libpng | Permissive |
+| PP-OCRv4 mobile recognition model (compiled in) | Apache-2.0 | Attribution provided; provenance in `assets/models/ppocr-v4-rec/NOTICE.md`; training data not fully published by its authors |
 
-No GPL, LGPL or AGPL component is linked on Windows. No datasets or model weights are
-included.
+No GPL, LGPL or AGPL component is linked on Windows. No datasets are included. One model
+is included (table above).
 
 To confirm before release: a few packages ship no license file (listed in the notices),
 so their copyright lines should be taken from the upstream repositories; a lawyer should
-review this audit. The Linux development build additionally uses the system WebKitGTK and
+review this audit and the model's provenance. `cargo audit` reports one dependency of the
+inference runtime, `anymap2`, as unmaintained (RUSTSEC-2026-0319); no vulnerability is
+reported. The Linux development build additionally uses the system WebKitGTK and
 GTK (LGPL), which is not distributed.

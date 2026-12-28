@@ -11,6 +11,7 @@ packages, and assets embedded by dependencies.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -28,6 +29,11 @@ ASSETS = [
     ("hayro-font", "assets/LICENSE_FOXIT", "Foxit substitute fonts for the standard PDF fonts (from PDFium)"),
     ("hayro-cmap", "assets/LICENSE.txt", "Adobe character maps for PDF text"),
     ("hayro-interpret", "assets/CGATS_LICENSE.txt", "Compact CMYK colour profile"),
+]
+
+# Machine-learning models compiled into the application: (directory, name, version, license).
+MODELS = [
+    ("assets/models/ppocr-v4-rec", "PP-OCRv4 mobile text recognition", "4", "Apache-2.0"),
 ]
 
 MIT = """Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -132,6 +138,9 @@ def build() -> tuple[str, str]:
         owner = next(c for c in components if c["name"] == crate)
         by_text[normalise((owner["directory"] / relative).read_text(encoding="utf-8"))].append(title)
 
+    for directory, name, _, _ in MODELS:
+        by_text[normalise((ROOT / directory / "LICENSE").read_text(encoding="utf-8"))].append(name)
+
     lines = [
         "# Third-party notices",
         "",
@@ -162,6 +171,10 @@ def build() -> tuple[str, str]:
             MIT,
             "````",
         ]
+    lines += ["", "## Bundled models", ""]
+    for directory, _, _, _ in MODELS:
+        notice = normalise((ROOT / directory / "NOTICE.md").read_text(encoding="utf-8"))
+        lines += [f"##{line}" if line.startswith("# ") else line for line in notice.split("\n")]
     lines += ["", "## License texts", ""]
     for text, users in sorted(by_text.items(), key=lambda item: sorted(item[1])):
         lines += [f"### {', '.join(sorted(set(users)))}", "", "````text", text, "````", ""]
@@ -180,6 +193,16 @@ def build() -> tuple[str, str]:
                 "licenses": [{"expression": c["license"]}],
             }
             for c in components
+        ]
+        + [
+            {
+                "type": "machine-learning-model",
+                "name": name,
+                "version": version,
+                "hashes": [{"alg": "SHA-256", "content": hashlib.sha256((ROOT / d / "model.onnx").read_bytes()).hexdigest()}],
+                "licenses": [{"expression": license_name}],
+            }
+            for d, name, version, license_name in MODELS
         ],
     }
     return "\n".join(lines), json.dumps(sbom, indent=1) + "\n"

@@ -17,6 +17,7 @@ pdf-import = { path = "crates/pdf-import" }
 vectorization = { path = "crates/vectorization" }
 recognition-engine = { path = "crates/recognition-engine" }
 topology-engine = { path = "crates/topology-engine" }
+text-recognition = { path = "crates/text-recognition" }
 validation-engine = { path = "crates/validation-engine" }
 cad-export = { path = "crates/cad-export" }
 project-format = { path = "crates/project-format" }
@@ -38,6 +39,7 @@ serde_json = { version = "1", features = ["float_roundtrip"] }
 sha2 = "0.11"
 tempfile = "3"
 thiserror = "2"
+tract-onnx = "0.22"
 zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.dev]

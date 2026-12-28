@@ -5,6 +5,7 @@ pub mod app;
 pub mod commands;
 pub mod dimensions;
 pub mod pipeline;
+mod raster_text;
 mod recent;
 pub mod session;
 pub mod source;

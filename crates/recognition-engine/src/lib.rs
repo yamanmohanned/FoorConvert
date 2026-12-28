@@ -90,17 +90,11 @@ pub fn recognize(
 
     let columns = features::columns(&mut plan, &mut found, &mut openings, typical);
     features::consume_wall_linework(&mut plan, &found);
-    let text_regions = features::text_regions(&plan);
     check()?;
 
     let rooms = if options.detect_rooms { topology_engine::find_rooms(&found, tol.snap) } else { Vec::new() };
     check()?;
 
-    if text_regions > 0 && options.method == Method::RasterCv {
-        notes.push(format!(
-            "{text_regions} text regions were detected but not read (raster text recognition is not available)."
-        ));
-    }
     doc.recognition.pipeline_version = PIPELINE_VERSION.into();
     doc.recognition.wall_thickness = walls::typical_thickness(&found);
     emit::emit(doc, &plan, options, &found, &openings, columns, stairs, rooms, &mut notes);

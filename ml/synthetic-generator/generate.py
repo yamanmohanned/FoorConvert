@@ -262,6 +262,8 @@ class Style:
     solid: bool
     fill: int
     margin_mm: float = 1500
+    # Vertical dimension values written bottom to top, as drafting standards ask.
+    turned_dimensions: bool = False
 
 
 def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
@@ -404,7 +406,15 @@ def render(plan: Plan, style: Style) -> tuple[Image.Image, dict]:
             pos = (mid[0] - 300, mid[1])
         else:
             pos = (mid[0], mid[1] - 300)
-        d.text(T(pos), text, fill=20, font=font, anchor="mm")
+        if vertical and style.turned_dimensions:
+            box = font.getbbox(text)
+            label = Image.new("L", (box[2] - box[0] + 4, box[3] - box[1] + 4), 0)
+            ImageDraw.Draw(label).text((2 - box[0], 2 - box[1]), text, fill=255, font=font)
+            label = label.transpose(Image.ROTATE_90)
+            x, y = T(pos)
+            img.paste(20, (int(x - label.width / 2), int(y - label.height / 2)), label)
+        else:
+            d.text(T(pos), text, fill=20, font=font, anchor="mm")
         dims.append({"a": [v / SUPERSAMPLE for v in T(a)], "b": [v / SUPERSAMPLE for v in T(b)], "mm": value})
 
     img = img.resize((w // SUPERSAMPLE, h // SUPERSAMPLE), Image.LANCZOS)
@@ -592,6 +602,7 @@ def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
         solid=solid,
         fill=rng.choice((15, 15, 15, 110)),
     )
+    style.turned_dimensions = variant in HARD_VARIANTS
     if variant == "lowres":
         style.px_per_mm *= 0.55
         style.line = 1

@@ -22,14 +22,15 @@ reconstruct, correct, validate, export.
 | Import | Drag and drop, paste | Done; not covered by automated tests |
 | Preparation | Rotate, deskew, perspective, region, cleanup, preview | Done |
 | Scale | Reference distances, units, residuals, PDF print scale | Done |
-| Scale | Dimension suggestions | PDF text only; no OCR for images |
+| Scale | Dimension suggestions | PDF text, and text recognition for images (measured on synthetic data only) |
 | Recognition | Walls, doors, windows, openings, columns, rooms, stairs | Done (rule based), measured on synthetic data |
-| Recognition | Machine-learned model | Not done |
+| Recognition | Room names | PDF text, and text recognition for images |
+| Recognition | Machine-learned geometry model | Not done |
 | Correction | Draw, insert, split, join, trim, extend, move, rotate, delete, numeric edit | Done |
 | Quality | Findings with severity, navigation and recorded decisions | Done |
 | Export | DXF, SVG, PDF, PNG, JSON, CSV | Done |
 | Export | DWG, IFC | Out of scope for now |
 | Projects | Versioned file, atomic save, backup, autosave, recovery | Done |
-| Projects | Recent projects list | Not done |
+| Projects | Recent projects list | Done |
 | Licensing | Offline signed license, evaluation period | Done; no payment provider |
 | Platform | Windows installer | Built and smoke tested in CI; unsigned |

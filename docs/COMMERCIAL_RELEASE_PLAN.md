@@ -17,4 +17,4 @@ The main product risk is unmeasured quality on real plans. It should be settled 
 money is spent on stages 3 and 4.
 
 Not implemented and therefore not to be advertised: automatic updates, batch conversion,
-seat enforcement, OCR, DWG/IFC.
+seat enforcement, DWG/IFC.

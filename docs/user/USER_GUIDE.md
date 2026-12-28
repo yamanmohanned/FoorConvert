@@ -21,6 +21,12 @@ to check the first one: the difference for each is shown, and large differences 
 drawing is distorted or a value is wrong. For PDF drawings the print scale can be used
 if you know it.
 
+The *Set scale* dialog also lists dimension values found in the drawing. In an image they
+are read by text recognition on your computer, which can misread or drop a digit: compare
+the value with the drawing before you use it. If the values imply different scales, the
+dialog says so. Text recognition can be turned off before converting ("Read dimensions
+and room names").
+
 ## Viewing
 
 Overlay the source under the geometry with adjustable opacity, place them side by side,

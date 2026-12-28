@@ -33,6 +33,9 @@ struct Args {
     no_deskew: bool,
     #[arg(long)]
     no_rooms: bool,
+    /// Do not read dimension values and room names from images.
+    #[arg(long)]
+    no_text: bool,
     /// Ignore native PDF paths and use the rendered page.
     #[arg(long)]
     raster_only: bool,
@@ -54,6 +57,7 @@ fn main() -> Result<()> {
         dpi: args.dpi,
         detect_rooms: !args.no_rooms,
         use_vectors: !args.raster_only,
+        read_text: !args.no_text,
         ..Default::default()
     };
     options.preprocess.auto_deskew = !args.no_deskew;

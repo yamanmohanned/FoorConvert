@@ -52,6 +52,7 @@ export const DEFAULT_CONVERT: ConvertOptions = {
   orthogonalize: true,
   keep_unclassified: true,
   use_vectors: true,
+  read_text: true,
 };
 
 function stored<T>(key: string, fallback: T): T {
