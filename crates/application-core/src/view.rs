@@ -5,7 +5,8 @@
 use cad_export::{Shape, entity_shapes, wall_drafts};
 use document_model::geom::{BBox, Polygon, Tolerances};
 use document_model::{
-    CalibrationStatus, Document, Editor, Entity, EntityKind, Layer, Method, ReviewState, SourceInfo, Unit, WallAxis,
+    CalibrationStatus, Document, Editor, Entity, EntityKind, Layer, Method, Reference, ReviewState,
+    SourceInfo, Unit, WallAxis,
 };
 use serde::Serialize;
 use topology_engine::wall_bodies;
@@ -39,6 +40,9 @@ pub struct DocumentView {
     pub working_size: (u32, u32),
     pub mm_per_unit: Option<f64>,
     pub calibration_status: CalibrationStatus,
+    pub references: Vec<Reference>,
+    /// Misfit of each reference against the fitted scale.
+    pub residuals_mm: Vec<f64>,
     pub display_unit: Unit,
     pub layers: Vec<Layer>,
     pub entities: Vec<EntityView>,
@@ -110,6 +114,8 @@ pub fn document_view(editor: &Editor, dirty: bool) -> DocumentView {
         working_size: doc.working_size,
         mm_per_unit,
         calibration_status: doc.calibration.status(),
+        references: doc.calibration.references.clone(),
+        residuals_mm: doc.calibration.residuals_mm(),
         display_unit: doc.display_unit,
         layers: doc.layers.clone(),
         entities: doc.entities.values().map(|e| entity_view(e, mm_per_unit, height)).collect(),

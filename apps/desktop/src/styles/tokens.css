@@ -1,0 +1,72 @@
+/* VELQOR design tokens. Components use only these, never raw values. */
+:root {
+  --font-ui: "Inter Variable", "Segoe UI", system-ui, sans-serif;
+  --font-num: "JetBrains Mono Variable", "Cascadia Mono", ui-monospace, monospace;
+
+  --text-xs: 11px;
+  --text-s: 12px;
+  --text-m: 13px;
+  --text-l: 16px;
+  --text-xl: 30px;
+
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  --radius-s: 3px;
+  --radius-m: 5px;
+
+  --motion: 120ms ease-out;
+}
+
+/* Graphite: the default drafting environment. */
+:root,
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --canvas: #101316;
+  --surface: #171b20;
+  --surface-raised: #1f242b;
+  --surface-hover: #272d36;
+  --line: #2b323b;
+  --line-strong: #404955;
+  --text: #e4e8ee;
+  --text-muted: #929dac;
+  --accent: #4c86ff;
+  --accent-press: #3a6fe0;
+  --on-accent: #ffffff;
+  --geometry: #3fcbe6;
+  --geometry-opening: #9db8ff;
+  --geometry-detail: #7f93a8;
+  --geometry-hover: #7fe3f5;
+  --review: #f0a93c;
+  --danger: #f0686a;
+  --shadow: 0 12px 40px rgb(0 0 0 / 45%);
+  --glass: rgb(31 36 43 / 88%);
+}
+
+/* Drafting film: for bright offices and projected reviews. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --canvas: #eef1f4;
+  --surface: #ffffff;
+  --surface-raised: #f6f8fa;
+  --surface-hover: #e9edf2;
+  --line: #d6dce3;
+  --line-strong: #b7c0cb;
+  --text: #171c23;
+  --text-muted: #5a6675;
+  --accent: #1c5ae0;
+  --accent-press: #1548b8;
+  --on-accent: #ffffff;
+  --geometry: #05748f;
+  --geometry-opening: #3550a8;
+  --geometry-detail: #5d6b7c;
+  --geometry-hover: #0a9cc0;
+  --review: #a35f00;
+  --danger: #c62f34;
+  --shadow: 0 12px 40px rgb(20 30 45 / 18%);
+  --glass: rgb(255 255 255 / 90%);
+}
