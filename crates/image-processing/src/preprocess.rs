@@ -331,16 +331,26 @@ fn binarize(gray: &GrayImage, method: Threshold) -> Mask {
     match method {
         Threshold::Fixed { level } => global(level),
         // Otsu splits large solid fills from everything else and can leave
-        // anti-aliased thin lines on the paper side, so the split is kept high
-        // relative to the paper.
-        Threshold::Auto => global(otsu_level(gray).clamp(ink_floor(gray), 210)),
+        // anti-aliased thin lines on the paper side. Those are added back with
+        // a level close to the paper, but not around solid masses, where it
+        // would only thicken them.
+        Threshold::Auto => {
+            let level = otsu_level(gray).clamp(96, 210);
+            let faint = ink_floor(gray).min(210);
+            let mut ink = global(level);
+            if faint > level {
+                let mass = ink.open(2.0).dilate(1.5);
+                ink = ink.or(&global(faint).and_not(&mass));
+            }
+            ink
+        }
         Threshold::Otsu => global(otsu_level(gray)),
         Threshold::Sauvola { window, k } => sauvola(gray, window.clamp(3, 501) as usize, k),
     }
 }
 
-/// The darkest level that still counts as ink: about 31% below the paper,
-/// which is taken to be the median of the page.
+/// The level under which a faint stroke still counts as ink: about 31% below
+/// the paper, which is taken to be the median of the page.
 fn ink_floor(gray: &GrayImage) -> u8 {
     let mut histogram = [0usize; 256];
     for &v in gray.as_raw() {
