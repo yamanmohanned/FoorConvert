@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use document_model::{PreprocessParams, Threshold};
 use geometry_engine::{BBox, Homography, Point};
 use image::GrayImage;
@@ -104,51 +106,18 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
 /// Fill regions drawn with 45° hatching, so that hatched walls read as solid
 /// ones. Returns the mask and the number of regions filled.
 fn fill_hatching(ink: &Mask) -> (Mask, usize) {
-    /// Shortest run along a diagonal that counts as part of a hatch stroke.
-    /// Lines running other ways cross a diagonal in far fewer pixels.
-    const RUN: usize = 5;
-    /// Smallest region, in pixels, taken to be hatched.
-    const AREA: usize = 600;
     let (w, h) = (ink.width, ink.height);
     let mut fill = Mask::new(w, h);
     let mut regions = 0;
-    for down in [false, true] {
-        let mut strokes = Mask::new(w, h);
-        // Walk every diagonal once and keep its long runs.
-        for k in 0..(w + h).saturating_sub(1) {
-            let mut run = Vec::new();
-            let first = k.saturating_sub(h - 1);
-            for x in first..=k.min(w - 1) {
-                let step = k - x;
-                let y = if down { h - 1 - step } else { step };
-                if ink.data[y * w + x] {
-                    run.push(y * w + x);
-                    continue;
-                }
-                if run.len() >= RUN {
-                    run.iter().for_each(|&i| strokes.data[i] = true);
-                }
-                run.clear();
-            }
-            if run.len() >= RUN {
-                run.iter().for_each(|&i| strokes.data[i] = true);
-            }
-        }
-        // Bridge the paper between neighbouring strokes; lone strokes (ticks,
-        // parts of arcs) stay thin and are dropped by the opening.
-        for region in strokes.close(3.5).open(2.0).components() {
-            if region.pixels.len() < AREA {
-                continue;
-            }
-            let inked = region.pixels.iter().filter(|&&(x, y)| ink.data[y as usize * w + x as usize]).count();
-            // Solid fills are nearly all ink; hatching is mostly paper.
-            let share = inked as f64 / region.pixels.len() as f64;
-            if (0.15..0.75).contains(&share) {
-                regions += 1;
-                for (x, y) in region.pixels {
-                    fill.set(x as usize, y as usize, true);
-                }
-            }
+    // The two slants are independent, so each gets a thread.
+    let slants = std::thread::scope(|scope| {
+        let down = scope.spawn(|| hatched_areas(ink, true));
+        (hatched_areas(ink, false), down.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+    });
+    for region in slants.0.into_iter().chain(slants.1) {
+        regions += 1;
+        for (x, y) in region {
+            fill.set(x as usize, y as usize, true);
         }
     }
     if regions == 0 {
@@ -156,11 +125,103 @@ fn fill_hatching(ink: &Mask) -> (Mask, usize) {
     }
     // Strokes stop short of the faces they meet, which leaves small notches
     // between the filled region and its outline; close those too.
-    let notches = ink.or(&fill).close(2.0);
-    let around = fill.dilate(3.0);
+    let both = ink.or(&fill);
+    let notches = near(&fill, &both, |m| m.close(2.0));
+    let around = near(&fill, &fill, |m| m.dilate(3.0));
     let mut out = ink.or(&fill);
     out.data.iter_mut().zip(notches.data.iter().zip(&around.data)).for_each(|(o, (&n, &a))| *o |= n && a);
     (out, regions)
+}
+
+/// Pixels of each region covered with strokes of one slant.
+fn hatched_areas(ink: &Mask, down: bool) -> Vec<Vec<(u32, u32)>> {
+    /// Shortest run along a diagonal that counts as part of a hatch stroke.
+    /// Lines running other ways cross a diagonal in far fewer pixels.
+    const RUN: usize = 5;
+    /// Smallest region, in pixels, taken to be hatched.
+    const AREA: usize = 600;
+    let (w, h) = (ink.width, ink.height);
+    let mut strokes = Mask::new(w, h);
+    // Walk every diagonal once and keep its long runs.
+    for k in 0..(w + h).saturating_sub(1) {
+        let mut run = Vec::new();
+        let first = k.saturating_sub(h - 1);
+        for x in first..=k.min(w - 1) {
+            let step = k - x;
+            let y = if down { h - 1 - step } else { step };
+            if ink.data[y * w + x] {
+                run.push(y * w + x);
+                continue;
+            }
+            if run.len() >= RUN {
+                run.iter().for_each(|&i| strokes.data[i] = true);
+            }
+            run.clear();
+        }
+        if run.len() >= RUN {
+            run.iter().for_each(|&i| strokes.data[i] = true);
+        }
+    }
+    // Bridge the paper between neighbouring strokes; lone strokes (ticks,
+    // parts of arcs) stay thin and are dropped by the opening.
+    near(&strokes, &strokes, |m| m.close(3.5).open(2.0))
+        .components()
+        .into_iter()
+        .filter(|region| {
+            let inked = region.pixels.iter().filter(|&&(x, y)| ink.data[y as usize * w + x as usize]).count();
+            // Solid fills are nearly all ink; hatching is mostly paper.
+            let share = inked as f64 / region.pixels.len() as f64;
+            region.pixels.len() >= AREA && (0.15..0.75).contains(&share)
+        })
+        .map(|region| region.pixels)
+        .collect()
+}
+
+/// Apply a morphological operation to `source` only in the tiles near a pixel
+/// of `active`; elsewhere the result is empty. The operation must not reach
+/// further than the padding, so that each tile equals the whole-image result.
+/// The tiles are shared between the processor's cores.
+fn near(active: &Mask, source: &Mask, operation: impl Fn(&Mask) -> Mask + Sync) -> Mask {
+    const TILE: usize = 128;
+    const PAD: usize = 16;
+    let (w, h) = (source.width, source.height);
+    let window = |mask: &Mask, left: usize, top: usize| {
+        let (x0, y0) = (left.saturating_sub(PAD), top.saturating_sub(PAD));
+        let (x1, y1) = ((left + TILE + PAD).min(w), (top + TILE + PAD).min(h));
+        let mut out = Mask::new(x1 - x0, y1 - y0);
+        for y in y0..y1 {
+            let row = (y - y0) * out.width;
+            out.data[row..row + (x1 - x0)].copy_from_slice(&mask.data[y * w + x0..y * w + x1]);
+        }
+        out
+    };
+    let tiles: Vec<(usize, usize)> =
+        (0..h).step_by(TILE).flat_map(|top| (0..w).step_by(TILE).map(move |left| (left, top))).collect();
+    let next = AtomicUsize::new(0);
+    let worker = || {
+        std::iter::from_fn(|| tiles.get(next.fetch_add(1, Ordering::Relaxed)))
+            .filter(|&&(left, top)| window(active, left, top).data.contains(&true))
+            .map(|&(left, top)| (left, top, operation(&window(source, left, top))))
+            .collect::<Vec<_>>()
+    };
+    let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+    let done = std::thread::scope(|scope| {
+        let extra: Vec<_> = (1..cores.min(tiles.len())).map(|_| scope.spawn(worker)).collect();
+        let mut done = worker();
+        for thread in extra {
+            done.extend(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+        }
+        done
+    });
+    let mut out = Mask::new(w, h);
+    for (left, top, tile) in done {
+        let width = TILE.min(w - left);
+        for y in top..(top + TILE).min(h) {
+            let row = (y - top.saturating_sub(PAD)) * tile.width + (left - left.saturating_sub(PAD));
+            out.data[y * w + left..y * w + left + width].copy_from_slice(&tile.data[row..row + width]);
+        }
+    }
+    out
 }
 
 fn quarter_turn(src: &GrayImage, turns: u8) -> (GrayImage, Homography) {
@@ -408,7 +469,7 @@ fn binarize(gray: &GrayImage, method: Threshold) -> Mask {
             let faint = ink_floor(gray).min(210);
             let mut ink = global(level);
             if faint > level {
-                let mass = ink.open(2.0).dilate(1.5);
+                let mass = near(&ink, &ink, |m| m.open(2.0).dilate(1.5));
                 ink = ink.or(&global(faint).and_not(&mass));
             }
             ink
@@ -545,6 +606,35 @@ mod tests {
         let out = preprocess(&img, &PreprocessParams { auto_deskew: false, ..PreprocessParams::default() });
         assert!(out.ink.get(150, 120));
         assert!(!out.ink.get(150, 90));
+    }
+
+    #[test]
+    fn working_by_tiles_gives_the_whole_image_result() {
+        let mut m = Mask::new(700, 500);
+        let mut state = 12345u32;
+        let mut random = |limit: usize| {
+            state = state.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (state >> 8) as usize % limit
+        };
+        // Bars, blocks and hairlines of many sizes, with empty paper between.
+        for _ in 0..160 {
+            let (x0, y0) = (random(700), random(500));
+            let longest = if random(4) == 0 { 200 } else { 12 };
+            let (w, h) = (1 + random(longest), 1 + random(12));
+            for y in y0..(y0 + h).min(500) {
+                for x in x0..(x0 + w).min(700) {
+                    m.set(x, y, true);
+                }
+            }
+        }
+        for operation in [
+            |m: &Mask| m.close(3.5).open(2.0),
+            |m: &Mask| m.open(2.0).dilate(1.5),
+            |m: &Mask| m.close(2.0),
+            |m: &Mask| m.dilate(3.0),
+        ] {
+            assert_eq!(near(&m, &m, operation).data, operation(&m).data);
+        }
     }
 
     #[test]

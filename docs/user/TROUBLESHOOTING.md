@@ -3,7 +3,10 @@
 | Problem | Try |
 | --- | --- |
 | Walls are missing | Check the preparation preview. Switch ink detection to *Adapts to local shading*; turn off *Ignore light grey marks*; raise the render resolution for PDFs. |
-| Furniture or hatching became walls | Delete the objects, or crop them out of the region before converting. |
+| Furniture became walls | Delete the objects, or crop them out of the region before converting. |
+| A hatched floor or section became walls | Switch off *Read hatched walls as solid* and convert again. |
+| Hatched walls are missing | Only 45° hatching is read. Draw the missing walls with the wall tool. |
+| A dimension or room name is wrong or missing | Text is read by recognition and can fail. Type the value, or set the scale from two clicks. |
 | Lines were straightened that should not be | Turn off *Square nearly right-angled walls* and convert again. |
 | A door or window is missing | Insert it with the door, window or opening tool. |
 | Lengths are wrong | Set the scale from a longer, clearly dimensioned distance; compare the residuals of several references. |

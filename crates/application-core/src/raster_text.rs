@@ -40,13 +40,13 @@ pub(crate) fn read(
             })
             .collect(),
     );
+    let center = |w: &Word| Point::new(f64::from(w.x0 + w.x1) / 2.0, height - f64::from(w.y0 + w.y1) / 2.0);
+    let readings = read_candidates(doc, &words, &lines, gray, &boxes, progress)?;
+
     let mut scales = Vec::new();
     let mut names = 0;
-    for word in words {
-        if (progress.cancelled)() {
-            return Err(ConvertError::Cancelled);
-        }
-        let center = Point::new(f64::from(word.x0 + word.x1) / 2.0, height - f64::from(word.y0 + word.y1) / 2.0);
+    for (word, reading) in words.into_iter().zip(readings) {
+        let center = center(&word);
         let beside = dimension_line(&word, center, &lines, gray);
         let room = doc.entities.values().find_map(|e| match &e.kind {
             EntityKind::Room { outline, label } if label.is_empty() && outline.contains(center) => Some(e.id),
@@ -61,7 +61,8 @@ pub(crate) fn read(
         if runs_into_linework(&word, gray, &boxes, stop.as_ref()) {
             continue;
         }
-        let Some(Reading { text, confidence }) = recognizer().read(&word.crop(gray)) else { continue };
+        let reading = reading.unwrap_or_else(|| recognizer().read(&word.crop(gray)));
+        let Some(Reading { text, confidence }) = reading else { continue };
         if confidence < MIN_CONFIDENCE {
             continue;
         }
@@ -107,6 +108,45 @@ pub(crate) fn read(
             .push("The dimension values disagree about the scale; at least one was read or drawn wrongly.".into());
     }
     Ok(())
+}
+
+/// Read ahead, in parallel, every word that may be used. `None` for a word
+/// that was not read.
+fn read_candidates(
+    doc: &Document,
+    words: &[Word],
+    lines: &[Chain],
+    gray: &GrayImage,
+    marks: &[[f64; 4]],
+    progress: &Progress,
+) -> Result<Vec<Option<Option<Reading>>>, ConvertError> {
+    let height = f64::from(gray.height());
+    let wanted: Vec<usize> = (0..words.len())
+        .filter(|&i| {
+            let word = &words[i];
+            let center = Point::new(f64::from(word.x0 + word.x1) / 2.0, height - f64::from(word.y0 + word.y1) / 2.0);
+            let beside = dimension_line(word, center, lines, gray);
+            let in_room = || {
+                doc.entities.values().any(|e| {
+                    matches!(&e.kind, EntityKind::Room { outline, label } if label.is_empty() && outline.contains(center))
+                })
+            };
+            (beside.is_some() || in_room())
+                && !runs_into_linework(word, gray, marks, beside.map(|l| lines[l].line).as_ref())
+        })
+        .collect();
+    let mut readings = vec![None; words.len()];
+    // In batches, so that cancelling takes effect quickly.
+    for batch in wanted.chunks(4 * text_recognition::threads()) {
+        if (progress.cancelled)() {
+            return Err(ConvertError::Cancelled);
+        }
+        let crops: Vec<GrayImage> = batch.iter().map(|&i| words[i].crop(gray)).collect();
+        for (&i, reading) in batch.iter().zip(recognizer().read_all(&crops)) {
+            readings[i] = Some(reading);
+        }
+    }
+    Ok(readings)
 }
 
 /// A straight run of leftover lines. A dimension line arrives in pieces where

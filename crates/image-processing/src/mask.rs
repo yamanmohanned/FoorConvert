@@ -82,7 +82,8 @@ impl Mask {
     /// as background, so `target == false` treats the border as background.
     pub fn distance_sq_to(&self, target: bool) -> Vec<f32> {
         let (w, h) = (self.width, self.height);
-        const INF: f32 = 1e20;
+        /// Larger than any squared distance in an image.
+        const INF: f32 = 1e12;
         let pad = usize::from(!target);
         let (pw, ph) = (w + 2 * pad, h + 2 * pad);
         let mut grid = vec![0.0f32; pw * ph];
@@ -179,14 +180,17 @@ impl Mask {
 fn transform_1d(f: &[f32], out: &mut [f32]) {
     let n = f.len();
     let mut v = vec![0usize; n];
-    let mut z = vec![0.0f32; n + 1];
+    // Intersections need f64: positions squared pass the integers that f32
+    // holds exactly once an image is wider than 4096 pixels.
+    let mut z = vec![0.0f64; n + 1];
     let mut k = 0usize;
-    z[0] = f32::NEG_INFINITY;
-    z[1] = f32::INFINITY;
+    z[0] = f64::NEG_INFINITY;
+    z[1] = f64::INFINITY;
     for q in 1..n {
         loop {
             let p = v[k];
-            let s = ((f[q] + (q * q) as f32) - (f[p] + (p * p) as f32)) / (2.0 * (q as f32 - p as f32));
+            let s =
+                ((f64::from(f[q]) + (q * q) as f64) - (f64::from(f[p]) + (p * p) as f64)) / (2.0 * (q - p) as f64);
             if s <= z[k] && k > 0 {
                 k -= 1;
                 continue;
@@ -194,13 +198,13 @@ fn transform_1d(f: &[f32], out: &mut [f32]) {
             k += 1;
             v[k] = q;
             z[k] = s;
-            z[k + 1] = f32::INFINITY;
+            z[k + 1] = f64::INFINITY;
             break;
         }
     }
     k = 0;
     for (q, o) in out.iter_mut().enumerate() {
-        while z[k + 1] < q as f32 {
+        while z[k + 1] < q as f64 {
             k += 1;
         }
         let d = q as f32 - v[k] as f32;
@@ -228,6 +232,24 @@ mod tests {
                     .fold(f32::INFINITY, f32::min);
                 assert_eq!(d[y as usize * 23 + x as usize], brute, "at {x},{y}");
             }
+        }
+    }
+
+    #[test]
+    fn distances_stay_exact_far_from_the_origin() {
+        // Single precision goes wrong past 4096 pixels.
+        let mut m = Mask::new(12_000, 5);
+        for x in (0..12_000).filter(|x| x % 7 == 0 || x % 11 == 3) {
+            m.set(x, 2, true);
+        }
+        let d = m.distance_sq_to(true);
+        for x in 0..12_000usize {
+            let nearest = (x.saturating_sub(12)..(x + 13).min(12_000))
+                .filter(|&i| m.get(i as isize, 2))
+                .map(|i| i.abs_diff(x))
+                .min()
+                .expect("a mark nearby");
+            assert_eq!(d[2 * 12_000 + x], (nearest * nearest) as f32, "at {x}");
         }
     }
 

@@ -12,33 +12,33 @@ Development environment: Linux container, 4 vCPUs, 15 GB; Rust 1.101.0 (pinned i
 
 ## State by milestone
 
-See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). M0–M3, M5–M7 met (recognition on
-synthetic data only); M4 not met; M8 and M9 partly.
+See [IMPLEMENTATION_PLAN.md](IMPLEMENTATION_PLAN.md). M0–M3 and M5–M7 met (recognition
+measured on synthetic data only); M4 not met; M8 and M9 partly.
 
 ## Verified
 
-- 68 Rust tests and 15 interface tests pass.
+- 76 Rust tests and 17 interface tests pass, including a golden geometry test and a
+  project compatibility fixture.
 - Browser end-to-end test against the real core: import to DXF export and save.
 - Desktop application smoke test on Linux (WebKitGTK).
+- CI on Windows (GitHub runner): Rust tests, installer build, silent install, the
+  installed application starts, converts a plan and writes DXF, silent uninstall.
 - DXF read back with ezdxf; rendered in LibreCAD 2.2.
-- `cargo audit` and `pnpm audit --prod` clean.
-- CI on Windows: Rust tests, installer build, silent install, application starts.
+- `cargo audit` (one unmaintained-crate warning) and `pnpm audit --prod` clean.
 - Benchmarks in [BENCHMARKS.md](BENCHMARKS.md).
 
 ## Not verified
 
-- Anything on real-world plans.
-- Installed-application smoke test and uninstall on Windows (check the latest CI run).
-- Use on a physical Windows 10/11 machine; native file dialogs; drag and drop; paste;
-  high-DPI.
+- Anything on real-world plans, other fonts than DejaVu Sans, or handwriting.
+- Use on a physical Windows 10/11 machine; the Windows interface has not been looked at
+  by a person; native file dialogs; drag and drop; paste; high-DPI.
 - AutoCAD, BricsCAD or other CAD products.
 
 ## Next actions
 
-1. Confirm the Windows job of the latest CI run; fix what it reports.
-2. Obtain real floor plans with permission and measure.
-3. Learned recognition (M4): train a small segmentation model on synthetic data, export
-   to ONNX, check parity, and keep it only if it measurably helps.
+1. Obtain real floor plans with permission, annotate, measure, fix the largest failures.
+2. Improve plain wall openings, the weakest class.
+3. Train a geometry model if the real plans show a need (DECISIONS.md, 13).
 
 ## Waiting on the owner
 

@@ -21,6 +21,7 @@ been evaluated yet. See [docs/PROGRESS.md](docs/PROGRESS.md) and
 - Reconstructs walls (straight, diagonal, curved), doors, windows, openings, columns,
   stair flights and rooms, keeping unrecognised linework rather than discarding it.
 - Lets you check the result against the source and correct it, with undo for every edit.
+- Reads printed dimension values and room names in images, locally, as suggestions.
 - Calibrates to real units from a distance you confirm.
 - Exports DXF, SVG, PDF, PNG, JSON and CSV.
 

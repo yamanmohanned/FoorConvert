@@ -13,3 +13,5 @@
 | 9 | One dispatcher for desktop and test harness | The browser test exercises the same code as the app | — |
 | 10 | Evaluation is 30 days with all exports; after it, export is disabled but projects open, edit and save | Meaningful evaluation without degrading geometry | **Owner to confirm** |
 | 11 | NSIS installer, per-user or per-machine, WebView2 bootstrapper embedded | Small installer; Windows 10/11 normally include WebView2 | Customers need fully offline installation |
+| 12 | Text in images is read with a pretrained PP-OCRv4 recognition model through `tract` | Apache-2.0, 11 MB, runs on the CPU in pure Rust; training an own reader would need licensed fonts and data | Other scripts or handwriting are needed |
+| 13 | No trained geometry model yet | Public datasets found are non-commercial; a model trained only on the synthetic generator could not show a gain on anything it was not built from. Hatched walls, the clearest rule failure found, were solved by a rule | Annotated real plans with commercial rights exist |

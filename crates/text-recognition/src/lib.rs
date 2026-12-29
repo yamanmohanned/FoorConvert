@@ -6,6 +6,7 @@
 
 mod words;
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use image::{GrayImage, imageops};
@@ -55,6 +56,29 @@ fn prepare(width: u32) -> TractResult<Plan> {
 }
 
 impl Recognizer {
+    /// Read several crops, spread over the processor's cores. The results are
+    /// in the order of the crops and the same as reading them one by one.
+    pub fn read_all(&self, crops: &[GrayImage]) -> Vec<Option<Reading>> {
+        let next = AtomicUsize::new(0);
+        let mut readings: Vec<Option<Reading>> = vec![None; crops.len()];
+        let worker = || {
+            std::iter::from_fn(|| {
+                let i = next.fetch_add(1, Ordering::Relaxed);
+                crops.get(i).map(|crop| (i, self.read(crop)))
+            })
+            .collect::<Vec<_>>()
+        };
+        std::thread::scope(|scope| {
+            let extra: Vec<_> = (1..threads().min(crops.len())).map(|_| scope.spawn(worker)).collect();
+            let mut done = worker();
+            for thread in extra {
+                done.extend(thread.join().unwrap_or_else(|panic| std::panic::resume_unwind(panic)));
+            }
+            done.into_iter().for_each(|(i, reading)| readings[i] = reading);
+        });
+        readings
+    }
+
     /// Read one line of text from an upright crop (dark text on light paper).
     /// Returns `None` when nothing legible is found.
     pub fn read(&self, crop: &GrayImage) -> Option<Reading> {
@@ -84,6 +108,11 @@ impl Recognizer {
         let data = scores.as_slice()?;
         decode(data.chunks_exact(classes).take(steps))
     }
+}
+
+/// Threads worth using for reading.
+pub fn threads() -> usize {
+    std::thread::available_parallelism().map_or(1, std::num::NonZero::get)
 }
 
 /// Greedy CTC decoding: class 0 is blank, repeats collapse, and the class after
