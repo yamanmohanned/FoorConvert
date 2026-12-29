@@ -174,6 +174,22 @@ fn trace_door(plan: &mut PlanEvidence, a: Point, b: Point) -> Option<DoorMatch> 
             .fold(0.0, f64::max)
             > 0.8
     };
+    // Two half-width leaves swinging to the same side.
+    for side in [dir.perp(), -dir.perp()] {
+        let half = width / 2.0;
+        let (first, r1) = swing_support(plan, a, dir, side, half);
+        let (second, r2) = swing_support(plan, b, -dir, side, half);
+        if first >= 0.8 && second >= 0.8 && leaf_drawn(plan, a, side, r1) && leaf_drawn(plan, b, side, r2) {
+            explain_swing(plan, a, side, r1);
+            explain_swing(plan, b, side, r2);
+            let swing = if dir.cross(side) > 0.0 { 1 } else { -1 };
+            return Some(DoorMatch {
+                kind: OpeningKind::Door { hinge: Hinge::A, swing, leaves: 2, open_angle_deg: 90.0 },
+                confidence: 0.4 * (first + second),
+                arcs: Vec::new(),
+            });
+        }
+    }
     let mut best: Option<(f64, f64, Hinge, Point, f64)> = None;
     for (hinge, at, closed) in [(Hinge::A, a, dir), (Hinge::B, b, -dir)] {
         for side in [dir.perp(), -dir.perp()] {
@@ -184,8 +200,16 @@ fn trace_door(plan: &mut PlanEvidence, a: Point, b: Point) -> Option<DoorMatch> 
         }
     }
     let (support, r, hinge, side, swing) = best?;
-    // Explain the fragments of this swing.
-    let at = if matches!(hinge, Hinge::A) { a } else { b };
+    explain_swing(plan, if matches!(hinge, Hinge::A) { a } else { b }, side, r);
+    Some(DoorMatch {
+        kind: OpeningKind::Door { hinge, swing: swing as i8, leaves: 1, open_angle_deg: 90.0 },
+        confidence: 0.8 * support,
+        arcs: Vec::new(),
+    })
+}
+
+/// Mark the fragments of a traced swing as explained.
+fn explain_swing(plan: &mut PlanEvidence, at: Point, side: Point, r: f64) {
     let on_swing = |p: Point| (p.distance(at) - r).abs() <= 3.5 && (p - at).dot(side) >= -3.0;
     for (i, l) in plan.lines.iter().enumerate() {
         let s = l.segment;
@@ -198,11 +222,6 @@ fn trace_door(plan: &mut PlanEvidence, a: Point, b: Point) -> Option<DoorMatch> 
             plan.arc_used[i] = true;
         }
     }
-    Some(DoorMatch {
-        kind: OpeningKind::Door { hinge, swing: swing as i8, leaves: 1, open_angle_deg: 90.0 },
-        confidence: 0.8 * support,
-        arcs: Vec::new(),
-    })
 }
 
 /// Number of distinct lines running along the gap inside the wall band.
@@ -274,6 +293,92 @@ fn consume_door_leaves(plan: &mut PlanEvidence, a: Point, b: Point, t: f64) {
             plan.line_used[i] = true;
         }
     }
+}
+
+/// Move each end of a gap past any wall fill it starts in.
+fn trim_solid(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> (Point, Point) {
+    let trimmed = |from: Point, to: Point| {
+        let step = (to - from).normalized();
+        let limit = 0.3 * from.distance(to);
+        let mut d = 0.0;
+        while d < limit && plan.solid_at(from + step * (d + 0.5)) {
+            d += 1.0;
+        }
+        from + step * d
+    };
+    let (p, q) = (trimmed(a, b), trimmed(b, a));
+    if p.distance(q) >= MIN_WIDTH * t { (p, q) } else { (a, b) }
+}
+
+/// Whether neither face of a double-line wall is drawn at `p`.
+fn open_at(plan: &PlanEvidence, p: Point, normal: Point, t: f64) -> bool {
+    ![-0.5, 0.5].iter().any(|side| (-2..=2).any(|d| plan.ink_at(p + normal * (side * t + f64::from(d)))))
+}
+
+/// Fraction of the span along which a double-line wall has no face.
+fn open_share(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> f64 {
+    let dir = (b - a).normalized();
+    let steps = a.distance(b).round().max(1.0) as usize;
+    let open = (0..steps).filter(|&k| open_at(plan, a + dir * (k as f64 + 0.5), dir.perp(), t)).count();
+    open as f64 / steps as f64
+}
+
+/// Move each end of a gap in a double-line wall up to the jamb: the line across
+/// the wall where its faces stop.
+fn trim_to_jambs(plan: &PlanEvidence, a: Point, b: Point, t: f64) -> (Point, Point) {
+    let width = a.distance(b);
+    let trimmed = |from: Point, to: Point| {
+        let step = (to - from).normalized();
+        let normal = step.perp();
+        let mut d = 0.0;
+        while d < width && !open_at(plan, from + step * (d + 0.5), normal, t) {
+            d += 1.0;
+        }
+        if d < 3.0 || d >= width {
+            return from;
+        }
+        // The jamb is at, or just before, the last position with a face.
+        let cap = |x: f64| {
+            let at = from + step * x;
+            plan.ink_fraction(Segment::new(at - normal * (0.4 * t), at + normal * (0.4 * t))) > 0.8
+        };
+        (0..5).map(|back| d - f64::from(back)).find(|&x| cap(x)).map_or(from, |x| from + step * x)
+    };
+    let (p, q) = (trimmed(a, b), trimmed(b, a));
+    if (q - p).dot(b - a) > 0.0 && p.distance(q) >= MIN_WIDTH * t { (p, q) } else { (a, b) }
+}
+
+/// Whether a gap is only the place where other walls meet this one: their
+/// ends cover it, so nothing is open there.
+fn junction_fills(slots: &[Option<WallDraft>], host: (usize, usize), gap: Segment) -> bool {
+    let dir = gap.direction();
+    let mut covered: Vec<(f64, f64)> = slots
+        .iter()
+        .enumerate()
+        .filter(|&(k, _)| k != host.0 && k != host.1)
+        .filter_map(|(_, w)| w.as_ref())
+        .flat_map(|w| {
+            let WallAxis::Line(c) = w.axis else { return Vec::new() };
+            if c.direction().dot(dir).abs() > 0.9 {
+                return Vec::new();
+            }
+            let half = w.thickness / 2.0 + 2.0;
+            [c.a, c.b]
+                .into_iter()
+                .filter(|&end| gap.line_distance(end) <= w.thickness)
+                .map(|end| (gap.project(end) * gap.length() - half, gap.project(end) * gap.length() + half))
+                .collect()
+        })
+        .collect();
+    covered.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut reached = 0.0;
+    for (from, to) in covered {
+        if from > reached + 3.0 {
+            break;
+        }
+        reached = f64::max(reached, to);
+    }
+    reached >= gap.length() - 3.0
 }
 
 /// Gaps between two walls on the same line become one wall with an opening.
@@ -350,11 +455,20 @@ pub(crate) fn between_collinear_walls(
             continue;
         }
         let outline = plan.solid_fraction(s) < 0.3;
-        let (opening, evidenced) = classify(plan, (i, outline), pa, pb, t);
-        // Without door or window evidence only moderate widths are credible.
-        if !evidenced && pa.distance(pb) > 14.0 * t {
-            continue;
-        }
+        // A gap between wall pieces can reach past the jamb: up to the next
+        // junction in a double-line drawing, or into a piece cut short.
+        let (pa, pb) = if outline { trim_to_jambs(plan, pa, pb, t) } else { trim_solid(plan, pa, pb, t) };
+        let opening = if junction_fills(&slots, (i, j), Segment::new(pa, pb)) {
+            None
+        } else {
+            let (opening, evidenced) = classify(plan, (i, outline), pa, pb, t);
+            // Without door or window evidence only moderate widths are credible.
+            if !evidenced && pa.distance(pb) > 14.0 * t {
+                continue;
+            }
+            // A face line running along the whole gap means the wall goes on.
+            (evidenced || !outline || open_share(plan, pa, pb, t) > 0.4).then_some(opening)
+        };
         let (la, lb) = (s.length(), o.length());
         slots[i] = Some(WallDraft {
             axis: WallAxis::Line(merged),
@@ -368,7 +482,7 @@ pub(crate) fn between_collinear_walls(
         for x in openings.iter_mut().filter(|x| x.wall == j) {
             x.wall = i;
         }
-        openings.push(opening);
+        openings.extend(opening);
     }
     let mut remap = vec![usize::MAX; slots.len()];
     for (i, w) in slots.into_iter().enumerate() {
@@ -481,16 +595,7 @@ pub(crate) fn against_crossing_walls(
             // Order the jambs along the host axis direction.
             let (a, b) = if at_start { (far, end) } else { (end, far) };
             // A stub of the crossing corner is not part of the opening.
-            let trimmed = |from: Point, to: Point| {
-                let step = (to - from).normalized();
-                let limit = 0.3 * from.distance(to);
-                let mut d = 0.0;
-                while d < limit && plan.solid_at(from + step * (d + 0.5)) {
-                    d += 1.0;
-                }
-                from + step * d
-            };
-            let (a, b) = (trimmed(a, b), trimmed(b, a));
+            let (a, b) = trim_solid(plan, a, b, t);
             if plan.solid_fraction(Segment::new(a.lerp(b, 0.05), a.lerp(b, 0.95))) > 0.4 {
                 continue;
             }

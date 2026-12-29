@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthetic-generator"))
 import generate  # noqa: E402
 
-SPLITS = {"dev": 1, "test": 5000, "holdout": 9000}
+SPLITS = {"dev": 1, "test": 5000, "holdout": 10000}
 
 
 def inverse_h(h):

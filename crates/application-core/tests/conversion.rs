@@ -4,6 +4,7 @@ mod common;
 
 use std::f64::consts::{FRAC_PI_2, TAU};
 
+use application_core::{ConvertOptions, Progress, SourceAsset, convert};
 use common::{Sheet, solid_plan};
 use document_model::{ColumnShape, Document, EntityKind, Hinge, WallAxis};
 
@@ -158,4 +159,47 @@ fn corner_between_two_windows_is_wall_not_a_column() {
     let doc = s.convert();
     assert_eq!(count(&doc, "column"), 0);
     assert_eq!(count(&doc, "window"), 3);
+}
+
+#[test]
+fn double_door_whose_swings_run_into_a_label() {
+    // Cut from a generated plan (seed 13, clean): the swings meet in the middle
+    // and touch the room name, so no arc is fitted to them.
+    let bytes = include_bytes!("fixtures/double-door.png").to_vec();
+    let source = SourceAsset::new("double-door.png", bytes).expect("accept PNG");
+    let doc = convert(&source, &ConvertOptions::default(), &Progress::silent()).expect("convert").document;
+    let double = doc.entities.values().any(|e| matches!(&e.kind, EntityKind::Door { door } if door.leaves == 2));
+    assert!(double, "{:?}", doc.recognition.notes);
+    assert_eq!(count(&doc, "opening"), 0);
+}
+
+#[test]
+fn offset_partitions_leave_no_opening_between_them() {
+    let mut s = Sheet::new();
+    // Outline walls: a long wall at y 300..316 met by a partition from above
+    // and, a little further along, another from below.
+    s.line((100.0, 300.0), (400.0, 300.0));
+    s.line((416.0, 300.0), (700.0, 300.0));
+    s.line((100.0, 316.0), (440.0, 316.0));
+    s.line((456.0, 316.0), (700.0, 316.0));
+    for x in [400.0, 416.0] {
+        s.line((x, 100.0), (x, 300.0));
+    }
+    for x in [440.0, 456.0] {
+        s.line((x, 316.0), (x, 550.0));
+    }
+    s.line((100.0, 100.0), (100.0, 550.0));
+    s.line((116.0, 116.0), (116.0, 300.0));
+    s.line((116.0, 316.0), (116.0, 534.0));
+    s.line((700.0, 100.0), (700.0, 550.0));
+    s.line((684.0, 116.0), (684.0, 300.0));
+    s.line((684.0, 316.0), (684.0, 534.0));
+    s.line((100.0, 100.0), (700.0, 100.0));
+    s.line((116.0, 116.0), (400.0, 116.0));
+    s.line((416.0, 116.0), (684.0, 116.0));
+    s.line((100.0, 550.0), (700.0, 550.0));
+    s.line((116.0, 534.0), (440.0, 534.0));
+    s.line((456.0, 534.0), (684.0, 534.0));
+    let doc = s.convert();
+    assert_eq!(count(&doc, "opening"), 0, "{:?}", walls(&doc));
 }
