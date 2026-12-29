@@ -4,7 +4,8 @@ use document_model::{PreprocessParams, Threshold};
 use geometry_engine::{BBox, Homography, Point};
 use image::GrayImage;
 
-use crate::{Mask, warp};
+use crate::warp::warp_onto;
+use crate::{Mask, photo, warp};
 
 /// Result of applying a preprocessing recipe.
 pub struct Preprocessed {
@@ -36,10 +37,33 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
         }
     }
 
+    let mut straightened = false;
+    // What rotation and correction add around the page.
+    let mut margin = 255;
+    if params.correct_photo && params.perspective.is_none() {
+        let surroundings = photo::remove_surroundings(&gray);
+        let photographed = surroundings.is_some();
+        if let Some(img) = surroundings {
+            gray = img;
+            notes.push("Removed the surroundings of the sheet.".into());
+        }
+        margin = typical_level(&gray);
+        if let Some((h, width, height)) = photo::estimate_perspective(&gray, photographed)
+            && let Some(inverse) = h.inverse()
+        {
+            // The margin takes the tone of the paper, so that its edge is not
+            // mistaken for a line.
+            gray = warp_onto(&gray, &inverse, width, height, margin);
+            transform = transform.then(&h);
+            straightened = true;
+            notes.push("Corrected the camera angle. Check lengths against a known dimension.".into());
+        }
+    }
+
     let mut rotation = params.rotation_deg;
     let mut deskew = 0.0;
-    if params.auto_deskew && params.perspective.is_none() {
-        let probe = if rotation != 0.0 { rotate(&gray, rotation).0 } else { gray.clone() };
+    if params.auto_deskew && params.perspective.is_none() && !straightened {
+        let probe = if rotation != 0.0 { rotate(&gray, rotation, margin).0 } else { gray.clone() };
         let skew = estimate_skew(&probe);
         if skew.abs() >= 0.08 {
             deskew = -skew;
@@ -48,7 +72,7 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
         }
     }
     if rotation.abs() > 1e-9 {
-        let (img, h) = rotate(&gray, rotation);
+        let (img, h) = rotate(&gray, rotation, margin);
         gray = img;
         transform = transform.then(&h);
     }
@@ -62,22 +86,7 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
         transform = transform.then(&Homography::translation(-f64::from(x), -f64::from(y)));
     }
 
-    if params.normalize_background {
-        gray = normalize_background(&gray);
-    }
-    if params.enhance_contrast {
-        stretch_contrast(&mut gray);
-    }
-    if params.denoise {
-        gray = median3(&gray);
-    }
-    if let Some(level) = params.remove_light_background {
-        for p in gray.pixels_mut() {
-            if p.0[0] >= level {
-                p.0[0] = 255;
-            }
-        }
-    }
+    let gray = enhance(gray, params);
 
     let mut ink = binarize(&gray, params.threshold);
     if params.fill_hatching {
@@ -101,6 +110,52 @@ pub fn preprocess(source: &GrayImage, params: &PreprocessParams) -> Preprocessed
     }
 
     Preprocessed { gray, ink, source_to_working: transform, deskew_deg: deskew, notes }
+}
+
+/// The changes of tone, which move nothing.
+fn enhance(mut gray: GrayImage, params: &PreprocessParams) -> GrayImage {
+    if params.normalize_background {
+        gray = normalize_background(&gray);
+    }
+    if params.enhance_contrast {
+        stretch_contrast(&mut gray);
+    }
+    if params.denoise {
+        gray = median3(&gray);
+    }
+    if let Some(level) = params.remove_light_background {
+        for p in gray.pixels_mut() {
+            if p.0[0] >= level {
+                p.0[0] = 255;
+            }
+        }
+    }
+    gray
+}
+
+/// The working image of an earlier conversion, placed by the transform that
+/// conversion recorded. Nothing about the placement is estimated again: a later
+/// version could estimate differently, and the image would no longer lie under
+/// its geometry. `None` if the record cannot be used.
+pub fn rebuild(
+    source: &GrayImage,
+    params: &PreprocessParams,
+    source_to_working: &Homography,
+    (width, height): (u32, u32),
+) -> Option<GrayImage> {
+    let limit = 4 * u64::from(source.width().max(source.height()));
+    if width == 0 || height == 0 || u64::from(width.max(height)) > limit {
+        return None;
+    }
+    let inverse = source_to_working.inverse()?;
+    let mut blanked = None;
+    let mut fill = 255;
+    if params.correct_photo && params.perspective.is_none() {
+        blanked = photo::remove_surroundings(source);
+        fill = typical_level(blanked.as_ref().unwrap_or(source));
+    }
+    let gray = warp_onto(blanked.as_ref().unwrap_or(source), &inverse, width, height, fill);
+    Some(enhance(gray, params))
 }
 
 /// Fill regions drawn with 45° hatching, so that hatched walls read as solid
@@ -235,7 +290,7 @@ fn quarter_turn(src: &GrayImage, turns: u8) -> (GrayImage, Homography) {
 }
 
 /// Rotate clockwise about the image centre, expanding the canvas.
-fn rotate(src: &GrayImage, degrees: f64) -> (GrayImage, Homography) {
+fn rotate(src: &GrayImage, degrees: f64, fill: u8) -> (GrayImage, Homography) {
     let (w, h) = (f64::from(src.width()), f64::from(src.height()));
     let r = Homography::translation(-w / 2.0, -h / 2.0).then(&Homography::rotation(degrees.to_radians()));
     let corners = [Point::new(0.0, 0.0), Point::new(w, 0.0), Point::new(w, h), Point::new(0.0, h)];
@@ -243,7 +298,7 @@ fn rotate(src: &GrayImage, degrees: f64) -> (GrayImage, Homography) {
     let (nw, nh) = ((b.width() - 1e-6).ceil() as u32, (b.height() - 1e-6).ceil() as u32);
     let forward = r.then(&Homography::translation(f64::from(nw) / 2.0, f64::from(nh) / 2.0));
     let inverse = forward.inverse().expect("rotation is invertible");
-    (warp(src, &inverse, nw, nh), forward)
+    (warp_onto(src, &inverse, nw, nh, fill), forward)
 }
 
 fn correct_perspective(src: &GrayImage, quad: [Point; 4]) -> Option<(GrayImage, Homography)> {
@@ -427,7 +482,7 @@ fn median3(gray: &GrayImage) -> GrayImage {
     GrayImage::from_raw(w as u32, h as u32, out).expect("buffer sized to image")
 }
 
-fn otsu_level(gray: &GrayImage) -> u8 {
+pub(crate) fn otsu_level(gray: &GrayImage) -> u8 {
     let mut hist = [0u64; 256];
     for p in gray.pixels() {
         hist[p.0[0] as usize] += 1;
@@ -479,19 +534,24 @@ fn binarize(gray: &GrayImage, method: Threshold) -> Mask {
     }
 }
 
-/// The level under which a faint stroke still counts as ink: about 31% below
-/// the paper, which is taken to be the median of the page.
-fn ink_floor(gray: &GrayImage) -> u8 {
+/// The median grey of the page, which is its paper.
+fn typical_level(gray: &GrayImage) -> u8 {
     let mut histogram = [0usize; 256];
     for &v in gray.as_raw() {
         histogram[usize::from(v)] += 1;
     }
     let mut seen = 0;
-    let paper = histogram.iter().position(|&n| {
+    let median = histogram.iter().position(|&n| {
         seen += n;
         2 * seen >= gray.as_raw().len()
     });
-    (paper.unwrap_or(255) * 69 / 100) as u8
+    median.unwrap_or(255) as u8
+}
+
+/// The level under which a faint stroke still counts as ink: about 31% below
+/// the paper, which is taken to be the median of the page.
+fn ink_floor(gray: &GrayImage) -> u8 {
+    (u32::from(typical_level(gray)) * 69 / 100) as u8
 }
 
 fn sauvola(gray: &GrayImage, window: usize, k: f64) -> Mask {
@@ -552,7 +612,7 @@ mod tests {
     #[test]
     fn deskew_recovers_known_rotation() {
         for angle in [-7.3, -1.2, 0.6, 4.0, 11.5] {
-            let (rotated, _) = rotate(&drawing(), angle);
+            let (rotated, _) = rotate(&drawing(), angle, 255);
             let found = estimate_skew(&rotated);
             assert!((found - angle).abs() <= 0.15, "angle {angle} found {found}");
         }
@@ -577,6 +637,30 @@ mod tests {
         let out = preprocess(&src, &params);
         let p = out.source_to_working.apply(Point::new(300.0, 200.0));
         assert!(out.ink.get(p.x as isize, p.y as isize), "mapped point {p:?} should be ink");
+    }
+
+    #[test]
+    fn the_working_image_is_rebuilt_from_the_recorded_transform() {
+        // A sheet on a dark table, turned a little.
+        let sheet = drawing();
+        let turned = Homography::translation(-300.0, -200.0)
+            .then(&Homography::rotation(3f64.to_radians()))
+            .then(&Homography::translation(400.0, 300.0));
+        let photo = warp_onto(&sheet, &turned.inverse().expect("rotation is invertible"), 800, 600, 60);
+        for params in [PreprocessParams::default(), PreprocessParams { correct_photo: false, ..Default::default() }] {
+            let out = preprocess(&photo, &params);
+            let again = rebuild(&photo, &params, &out.source_to_working, out.gray.dimensions()).expect("rebuilt");
+            assert_eq!(again.dimensions(), out.gray.dimensions());
+            let differing =
+                again.pixels().zip(out.gray.pixels()).filter(|(a, b)| a.0[0].abs_diff(b.0[0]) > 8).count();
+            assert!(differing * 1000 <= again.as_raw().len(), "{differing} pixels differ");
+        }
+    }
+
+    #[test]
+    fn a_record_without_the_photo_setting_was_made_without_it() {
+        let stored: PreprocessParams = serde_json::from_str(r#"{"auto_deskew":false}"#).expect("parse");
+        assert!(!stored.correct_photo && PreprocessParams::default().correct_photo);
     }
 
     #[test]

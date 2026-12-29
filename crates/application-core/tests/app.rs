@@ -37,10 +37,18 @@ fn import_convert_edit_export_save_and_reopen() {
     let Reply::Bytes(project) = app.dispatch("project_bytes", &Value::Null, Vec::new()).expect("save") else {
         panic!("bytes expected")
     };
+    let image = |app: &App| {
+        let Reply::Bytes(png) = app.dispatch("working_image", &Value::Null, Vec::new()).expect("image") else {
+            panic!("bytes expected")
+        };
+        png
+    };
+    let before = image(&app);
     let again = App::new(dir.path());
     let Reply::Json(state) = again.dispatch("open_project", &Value::Null, project).expect("open") else {
         panic!("state expected")
     };
+    assert_eq!(image(&again), before);
     assert_eq!(state["document"]["entities"], reply["document"]["entities"]);
     assert_eq!(state["document"]["dirty"], false);
 }

@@ -15,8 +15,16 @@
   notes, areas and tags are not read. The reader can drop or confuse characters, so check
   every value before confirming a scale. Dimensions whose line is broken by the number,
   and numbers touching their line, are not suggested. Measured only on one font.
-- Photographs that are not corrected for perspective place junctions several centimetres
-  off. Set the four corners first.
+- Photographs are corrected automatically, but only simulated ones have been measured:
+  flat paper, a pinhole camera, smooth light. Curled or folded paper, lens distortion,
+  hard shadows and glare are not handled.
+- The camera angle is estimated from lines that are square to each other. It is missed
+  when the angle is slight and the sheet's surroundings are not in the picture, and it
+  cannot work where few walls are square. A building whose two wall directions really
+  are a little off square, photographed, could be squared up: check the preview, and use
+  "Correct photographs" (off) or "Correct perspective" if so.
+- After correction the image has no exact relation to paper millimetres: set the scale
+  from a dimension, and check it against a second one.
 - Elliptical or free-form walls are not reconstructed as curves.
 - One floor plan per conversion; no multi-sheet alignment.
 
@@ -40,4 +48,4 @@
 - No automatic updates.
 - No spatial index or viewport culling. Snapping stays fast to 20,000 entities; drawing
   speed on very large documents has not been measured.
-- Large plans need memory: about 1.3 GB at 74 megapixels (see BENCHMARKS.md).
+- Large plans need memory: about 1.4 GB at 74 megapixels (see BENCHMARKS.md).

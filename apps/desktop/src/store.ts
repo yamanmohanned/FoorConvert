@@ -47,6 +47,7 @@ export const DEFAULT_CONVERT: ConvertOptions = {
     min_component_px: 6,
     close_gaps_px: 0,
     remove_light_background: null,
+    correct_photo: true,
     fill_hatching: true,
   },
   detect_rooms: true,

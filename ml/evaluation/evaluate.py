@@ -6,7 +6,7 @@ topology metrics per variant. Seed ranges keep tuning and reporting apart:
 
     1–999      development (used while tuning rules)
     5000–8999  test (reported)
-    9000+      holdout (reported once per release candidate, never tuned on)
+    12000+     holdout (reported once per release candidate, never tuned on)
 
 Usage:
     python evaluate.py --cli target/release/floorconvert-cli --split test --count 30
@@ -31,7 +31,7 @@ from PIL import Image, ImageDraw
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "synthetic-generator"))
 import generate  # noqa: E402
 
-SPLITS = {"dev": 1, "test": 5000, "holdout": 10000}
+SPLITS = {"dev": 1, "test": 5000, "holdout": 12000}
 
 
 def inverse_h(h):

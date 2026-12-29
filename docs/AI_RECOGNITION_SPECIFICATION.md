@@ -5,6 +5,7 @@
 Geometry is reconstructed by rules only. One machine-learned model is used, for reading
 text in raster drawings (below).
 
+0. **Photographs** (raster only, before anything else; see below).
 1. **Evidence.** Raster: thresholding, filling of 45° hatched regions so hatched walls
    read as solid, connected components, solid-face extraction,
    skeleton tracing, line and arc fitting. Vector PDF: native paths and text.
@@ -18,6 +19,30 @@ text in raster drawings (below).
 6. **Columns, rooms, text, dimensions.** Remaining linework is kept as unclassified.
 
 Orthogonalisation can be turned off. Curved and diagonal walls are never straightened.
+
+## Photographs
+
+Both steps are estimates from the image alone, with no trained model. They run when no
+corners were set by hand, and each one does nothing unless its evidence is clear.
+
+1. **Surroundings.** After thin dark marks are wiped from a small copy, the sheet is the
+   largest bright area. It is accepted only if what lies outside is darker, reaches the
+   frame, holds no paper-white areas and the boundary is a sharp edge rather than a
+   shadow. The outside is then filled with the paper's tone, so that the table and the
+   sheet's edge are not read as walls.
+2. **Camera angle.** Edge points of the two families of lines (near level, near upright)
+   are fitted with a slope and a convergence that make them parallel, and the pair gives
+   the homography. A flat or merely turned drawing is left to the ordinary deskew. When
+   no surroundings were found, so that the image may as well be a scan, the correction
+   needs much stronger evidence: clear convergence or shear, and a fit clearly sharper
+   than without it.
+
+The estimate assumes that most lines in the drawing are square to each other. A drawing
+whose walls are mostly at other angles gives it nothing to work from. Switch it off with
+"Correct photographs" (CLI: `--no-photo-correction`). Reopening a project places the
+working image with the recorded transform; nothing is estimated again. What a rotation or
+correction adds around the page takes the paper's tone, not white, so that the page edge
+does not read as a line.
 
 ## Text in raster drawings
 

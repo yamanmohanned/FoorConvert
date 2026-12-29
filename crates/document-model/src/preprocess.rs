@@ -35,6 +35,11 @@ pub struct PreprocessParams {
     pub quarter_turns: u8,
     /// Source-pixel corners (TL, TR, BR, BL) of a photographed sheet.
     pub perspective: Option<[Point; 4]>,
+    /// Blank what surrounds a photographed sheet and undo the camera's angle.
+    /// On for new conversions; a stored document that does not name it was
+    /// made without it.
+    #[serde(default)]
+    pub correct_photo: bool,
     /// Extra rotation in degrees, positive is clockwise on screen.
     pub rotation_deg: f64,
     pub auto_deskew: bool,
@@ -61,6 +66,7 @@ impl Default for PreprocessParams {
         Self {
             quarter_turns: 0,
             perspective: None,
+            correct_photo: true,
             rotation_deg: 0.0,
             auto_deskew: true,
             crop: None,

@@ -5,12 +5,17 @@ use rayon::prelude::*;
 /// Resample `src` so that output pixel `q` shows source point `inverse(q)`.
 /// Pixels mapping outside the source are white.
 pub fn warp(src: &GrayImage, inverse: &Homography, width: u32, height: u32) -> GrayImage {
+    warp_onto(src, inverse, width, height, 255)
+}
+
+/// [`warp`] with the given grey outside the source.
+pub(crate) fn warp_onto(src: &GrayImage, inverse: &Homography, width: u32, height: u32, fill: u8) -> GrayImage {
     let (sw, sh) = (src.width() as i64, src.height() as i64);
     let raw = src.as_raw();
     let sample = |x: i64, y: i64| -> f64 {
-        if x < 0 || y < 0 || x >= sw || y >= sh { 255.0 } else { f64::from(raw[(y * sw + x) as usize]) }
+        if x < 0 || y < 0 || x >= sw || y >= sh { f64::from(fill) } else { f64::from(raw[(y * sw + x) as usize]) }
     };
-    let mut data = vec![255u8; width as usize * height as usize];
+    let mut data = vec![fill; width as usize * height as usize];
     data.par_chunks_mut(width as usize).enumerate().for_each(|(y, row)| {
         for (x, out) in row.iter_mut().enumerate() {
             let p = inverse.apply(Point::new(x as f64 + 0.5, y as f64 + 0.5));

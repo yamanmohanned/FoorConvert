@@ -17,7 +17,7 @@ measured on synthetic data only); M4 not met; M8 and M9 partly.
 
 ## Verified
 
-- 80 Rust tests and 17 interface tests pass, including a golden geometry test and a
+- 87 Rust tests and 17 interface tests pass, including a golden geometry test and a
   project compatibility fixture.
 - Browser end-to-end test against the real core: import to DXF export and save.
 - Desktop application smoke test on Linux (WebKitGTK), run on an earlier build.
@@ -37,7 +37,8 @@ measured on synthetic data only); M4 not met; M8 and M9 partly.
 ## Next actions
 
 1. Obtain real floor plans with permission, annotate, measure, fix the largest failures.
-2. Improve recognition on uncorrected photographs, where openings are weakest.
+2. Check photograph correction on real photographs (curl, lens distortion, shadows); it
+   has been measured on simulated ones only.
 3. Train a geometry model if the real plans show a need (DECISIONS.md, 13).
 
 ## Waiting on the owner

@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use cad_export::{Export, ExportError, ExportOptions, Format, export};
 use document_model::{Document, EditError, Editor, PreprocessParams};
-use image_processing::{encode_png_gray, preprocess};
+use image_processing::{encode_png_gray, preprocess, rebuild};
 use project_format::{Project, ProjectError, SourceFile};
 use thiserror::Error;
 
@@ -55,6 +55,20 @@ fn working_png(
     let raster = source.raster(page, dpi)?.gray();
     let out = preprocess(&raster, params);
     encode_png_gray(&out.gray).map_err(|e| SessionError::Image(e.to_string()))
+}
+
+/// The image a stored document's geometry was drawn over.
+fn stored_working_png(
+    source: &SourceAsset,
+    page: u32,
+    dpi: f64,
+    document: &Document,
+) -> Result<Vec<u8>, SessionError> {
+    let raster = source.raster(page, dpi)?.gray();
+    let params = &document.preprocessing;
+    let gray = rebuild(&raster, params, &document.source_to_working, document.working_size)
+        .unwrap_or_else(|| preprocess(&raster, params).gray);
+    encode_png_gray(&gray).map_err(|e| SessionError::Image(e.to_string()))
 }
 
 impl Session {
@@ -155,11 +169,11 @@ impl Session {
     pub fn open(&mut self, project: Project, saved: bool) -> Result<(), SessionError> {
         let source = project.source.map(|s| SourceAsset::new(&s.file_name, s.bytes)).transpose()?;
         let working = match (&source, &project.document.source) {
-            (Some(source), Some(info)) => Some(working_png(
+            (Some(source), Some(info)) => Some(stored_working_png(
                 source,
                 info.page,
                 info.dpi.unwrap_or(pdf_import::DEFAULT_DPI),
-                &project.document.preprocessing,
+                &project.document,
             )?),
             _ => None,
         };

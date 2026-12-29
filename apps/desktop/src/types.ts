@@ -203,6 +203,7 @@ export interface PreprocessParams {
   close_gaps_px: number;
   remove_light_background: number | null;
   fill_hatching: boolean;
+  correct_photo: boolean;
 }
 
 export interface ConvertOptions {

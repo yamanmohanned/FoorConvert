@@ -25,8 +25,8 @@ from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 BASE_VARIANTS = ("clean", "outline", "degraded", "rotated", "combined")
 # Harder conditions: a diagonal wall, half the resolution, furniture in the
-# rooms, and an uncorrected photograph.
-HARD_VARIANTS = ("diagonal", "lowres", "furnished", "photo", "hatched")
+# rooms, an uncorrected photograph, and a photograph of the sheet on a table.
+HARD_VARIANTS = ("diagonal", "lowres", "furnished", "photo", "hatched", "desk")
 VARIANTS = BASE_VARIANTS + HARD_VARIANTS
 SUPERSAMPLE = 3
 FONT_PATHS = (
@@ -536,6 +536,71 @@ def photograph(img: Image.Image, truth: dict, rng: random.Random):
     return Image.open(buf).convert("L"), truth
 
 
+def on_desk(img: Image.Image, truth: dict, rng: random.Random):
+    """The print lying on a darker table, photographed at an angle: the sheet is
+    turned and foreshortened, and the table shows around it."""
+    w, h = img.size
+    # A pinhole camera looking at the sheet from a tilted position.
+    focal = rng.uniform(1.0, 1.4) * max(w, h)
+    tilt_x, tilt_y = (math.radians(rng.uniform(-18, 18)) for _ in range(2))
+    spin = math.radians(rng.uniform(-8, 8))
+
+    def rotate(a, b, angle):
+        c, s = math.cos(angle), math.sin(angle)
+        return c * a - s * b, s * a + c * b
+
+    def project(x, y):
+        px, py, pz = x - w / 2, y - h / 2, 0.0
+        px, py = rotate(px, py, spin)
+        py, pz = rotate(py, pz, tilt_x)
+        px, pz = rotate(px, pz, tilt_y)
+        pz += focal
+        return focal * px / pz, focal * py / pz
+
+    corners = [project(*c) for c in ((0, 0), (w, 0), (w, h), (0, h))]
+    xs, ys = zip(*corners)
+    margin = rng.uniform(0.03, 0.09) * max(w, h)
+    left, top = min(xs) - margin, min(ys) - margin
+    out_w, out_h = int(max(xs) + margin - left), int(max(ys) + margin - top)
+    corners = [(x - left, y - top) for x, y in corners]
+
+    def solve(a, b):
+        rows, rhs = [], []
+        for (x, y), (u, v) in zip(a, b):
+            rows += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
+            rhs += [u, v]
+        return np.linalg.solve(np.array(rows, float), np.array(rhs, float))
+
+    source = [(0, 0), (w, 0), (w, h), (0, h)]
+    back = solve(corners, source)
+    forward = solve(source, corners)
+    size = (out_w, out_h)
+    paper = img.transform(size, Image.PERSPECTIVE, tuple(back), resample=Image.BICUBIC, fillcolor=255)
+    mask = Image.new("L", img.size, 255).transform(size, Image.PERSPECTIVE, tuple(back), resample=Image.BICUBIC, fillcolor=0)
+
+    nrng = np.random.default_rng(rng.randrange(2**32))
+    grain = Image.fromarray(nrng.integers(0, 255, (out_h // 6 + 1, out_w // 3 + 1), dtype=np.uint8))
+    grain = np.asarray(grain.resize(size, Image.BILINEAR)).astype(np.float32)
+    table = Image.fromarray(np.clip(rng.uniform(55, 150) + (grain - 128) * 0.25, 0, 255).astype(np.uint8))
+    table.paste(paper, (0, 0), mask)
+
+    def f(x, y):
+        a, b, c, d, e, g, p, q = forward
+        n = p * x + q * y + 1
+        return ((a * x + b * y + c) / n, (d * x + e * y + g) / n)
+
+    truth = map_truth(truth, f)
+    a = np.asarray(table).astype(np.float32)
+    gx = np.linspace(0, 1, out_w, dtype=np.float32)
+    gy = np.linspace(0, 1, out_h, dtype=np.float32)[:, None]
+    a *= 0.96 - rng.uniform(0.12, 0.3) * (gx * rng.random() + gy * rng.random()) / 2
+    a += nrng.normal(0, rng.uniform(3, 7), a.shape)
+    out = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(0.6))
+    buf = io.BytesIO()
+    out.save(buf, "JPEG", quality=rng.randint(65, 85))
+    return Image.open(buf).convert("L"), truth
+
+
 def map_truth(truth: dict, f) -> dict:
     """Apply a pixel transform to every coordinate in the ground truth."""
     def walk(node, key=None):
@@ -618,6 +683,8 @@ def make(seed: int, variant: str) -> tuple[Image.Image, dict]:
         img = furnish(img, truth, rng)
     if variant == "photo":
         img, truth = photograph(img, truth, rng)
+    if variant == "desk":
+        img, truth = on_desk(img, truth, rng)
     img, truth = degrade(img, truth, rng, variant)
     truth.update(seed=seed, variant=variant, solid=solid, width=img.width, height=img.height)
     return img, truth

@@ -12,3 +12,6 @@ document-model.workspace = true
 image.workspace = true
 rayon.workspace = true
 thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true

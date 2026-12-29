@@ -4,7 +4,8 @@
 
 - Use the highest resolution you have. Walls should be at least 6 pixels thick.
 - A PDF exported from CAD converts best: its own lines are read directly.
-- For photographs, photograph straight on, evenly lit, then use perspective correction.
+- For photographs, hold the camera as straight as you can, in even light, with the whole
+  sheet in view on a darker surface.
 
 ## Preparing
 
@@ -13,6 +14,11 @@ limit the region, even out shading, raise contrast, reduce noise and ignore ligh
 *Reduce noise* and *Ignore light grey marks* can remove faint lines: check the preview.
 *Change preprocessing and convert again* starts over from the original; it replaces the
 reconstructed geometry, including your corrections.
+
+*Correct photographs* removes what surrounds the sheet and undoes the camera angle, using
+the drawing's own lines. Look at the preview: if the result is wrong, switch it off and use
+*Correct perspective* to set the four corners yourself. It cannot flatten curled or folded
+paper or remove lens distortion, so check lengths against a second dimension.
 
 Walls drawn solid, as two lines, or hatched at 45° are read. If something hatched that is
 not a wall turns into one, switch off *Read hatched walls as solid* and convert again.

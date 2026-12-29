@@ -219,6 +219,7 @@ pub fn convert(
         params.denoise = false;
         params.min_component_px = 1;
         params.fill_hatching = false;
+        params.correct_photo = false;
     }
     let pre = preprocess(&source_gray, &params);
     lap("preprocess", &mut timings);

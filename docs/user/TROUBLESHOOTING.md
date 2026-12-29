@@ -2,6 +2,9 @@
 
 | Problem | Try |
 | --- | --- |
+| A photograph comes out skewed or bent | Turn off *Correct photographs*, use *Correct perspective* to set the four corners of the sheet, and convert again. |
+| Part of the drawing was blanked away | It was taken for the table around a sheet. Turn off *Correct photographs*. |
+| The table or the edge of the paper became walls | Set the four corners with *Correct perspective*. |
 | Walls are missing | Check the preparation preview. Switch ink detection to *Adapts to local shading*; turn off *Ignore light grey marks*; raise the render resolution for PDFs. |
 | Furniture became walls | Delete the objects, or crop them out of the region before converting. |
 | A hatched floor or section became walls | Switch off *Read hatched walls as solid* and convert again. |

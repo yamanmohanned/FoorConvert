@@ -29,8 +29,12 @@ struct Args {
     /// Export unit: mm, cm, m, in or ft.
     #[arg(long, default_value = "mm")]
     unit: String,
+    /// Keep a slightly turned image as it is.
     #[arg(long)]
     no_deskew: bool,
+    /// Do not correct photographs (surroundings of the sheet, camera angle).
+    #[arg(long)]
+    no_photo_correction: bool,
     #[arg(long)]
     no_rooms: bool,
     /// Do not read dimension values and room names from images.
@@ -61,6 +65,7 @@ fn main() -> Result<()> {
         ..Default::default()
     };
     options.preprocess.auto_deskew = !args.no_deskew;
+    options.preprocess.correct_photo = !args.no_photo_correction;
     let mut converted = convert(&source, &options, &Progress::silent())?;
     let doc = &mut converted.document;
     if let Some(k) = args.mm_per_px {

@@ -50,7 +50,7 @@ export function PreparePanel() {
   // The preview omits the crop, which is drawn on top instead.
   const previewParams: PreprocessParams =
     mode === "perspective"
-      ? { ...params, crop: null, perspective: null, rotation_deg: 0, auto_deskew: false }
+      ? { ...params, crop: null, perspective: null, rotation_deg: 0, auto_deskew: false, correct_photo: false }
       : { ...params, crop: null };
   const request = JSON.stringify({ page: options.page, dpi: options.dpi, preprocess: previewParams });
 
@@ -202,6 +202,9 @@ export function PreparePanel() {
             )}
           </div>
           <Check label="Straighten automatically" checked={params.auto_deskew} onChange={(auto_deskew) => recipe({ auto_deskew })} />
+          {!vectorPage && (
+            <Check label="Correct photographs" hint="Removes the table around the sheet and undoes the camera angle." checked={params.correct_photo} onChange={(v) => recipe({ correct_photo: v, crop: null })} />
+          )}
           <NumberField label="Extra rotation" value={String(params.rotation_deg)} suffix="°" onCommit={(v) => recipe({ rotation_deg: v, crop: null })} />
         </fieldset>
 
