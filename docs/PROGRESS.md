@@ -1,6 +1,6 @@
 # Progress
 
-Last updated: 2026-12-28.
+Last updated: 2026-12-29.
 
 ## Starting state
 
@@ -17,10 +17,10 @@ measured on synthetic data only); M4 not met; M8 and M9 partly.
 
 ## Verified
 
-- 76 Rust tests and 17 interface tests pass, including a golden geometry test and a
+- 80 Rust tests and 17 interface tests pass, including a golden geometry test and a
   project compatibility fixture.
 - Browser end-to-end test against the real core: import to DXF export and save.
-- Desktop application smoke test on Linux (WebKitGTK).
+- Desktop application smoke test on Linux (WebKitGTK), run on an earlier build.
 - CI on Windows (GitHub runner): Rust tests, installer build, silent install, the
   installed application starts, converts a plan and writes DXF, silent uninstall.
 - DXF read back with ezdxf; rendered in LibreCAD 2.2.
@@ -37,7 +37,7 @@ measured on synthetic data only); M4 not met; M8 and M9 partly.
 ## Next actions
 
 1. Obtain real floor plans with permission, annotate, measure, fix the largest failures.
-2. Improve plain wall openings, the weakest class.
+2. Improve recognition on uncorrected photographs, where openings are weakest.
 3. Train a geometry model if the real plans show a need (DECISIONS.md, 13).
 
 ## Waiting on the owner

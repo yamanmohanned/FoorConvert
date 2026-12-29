@@ -16,6 +16,6 @@
 ## Next, in order
 
 1. Collect real floor plans with permission; annotate; measure; fix the largest failures.
-2. Improve plain wall openings, the weakest class.
+2. Improve recognition on uncorrected photographs, where openings are weakest.
 3. Train a geometry model if real-plan failures call for one (see DECISIONS.md, 13).
 4. Code signing certificate, license issuing key, payment provider (owner).

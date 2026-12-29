@@ -4,7 +4,8 @@
 
 - Measured only on synthetic plans. **Performance on real scans and photographs is
   unknown** and should be expected to be noticeably worse.
-- Plain wall openings without a door or window symbol are often missed or misread.
+- Plain wall openings without a door or window symbol are the least reliable class; check
+  them, especially on photographs.
 - Walls hatched at 45° are read. Other wall patterns (level or upright hatching, stipple,
   concrete symbols) are not. Hatched areas that are not walls, such as a hatched floor or
   section, may be read as solid; turn "Read hatched walls as solid" off.
